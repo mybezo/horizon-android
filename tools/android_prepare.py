@@ -63,7 +63,20 @@ def download_game(version, directory):
     # and client/server jar hashes are checked against the engine pins below.
     versions = directory / 'versions' / version
     manifest_path = versions / f'{version}.json'
-    lab.download(entry['url'], manifest_path, entry['sha1'])
+    # Mojang republishes the version JSON for asset-index changes, and
+    # horizon-prepare accepts only the copies research-lock.json knows. Its
+    # packages stay at their SHA-1, so take the pinned one; the catalog's
+    # current copy is the fallback.
+    pinned = pins.get('manifest_sha1')
+    try:
+        if not pinned:
+            raise ValueError('no pinned version JSON')
+        lab.download(f'https://piston-meta.mojang.com/v1/packages/{pinned}/{version}.json',
+                     manifest_path, pinned)
+    except (OSError, ValueError) as error:
+        print(f'Pinned {version} version JSON unavailable ({error}); using the catalog copy',
+              flush=True)
+        lab.download(entry['url'], manifest_path, entry['sha1'])
     manifest = json.loads(manifest_path.read_text())
     files = []
     for side in ['client', 'server']:
