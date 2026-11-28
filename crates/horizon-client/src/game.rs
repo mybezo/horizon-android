@@ -14835,7 +14835,10 @@ impl Game<'_> {
             && self.player.is_some()
             && !self.pad.touch_ui.floating_menu
             && (self.singleplayer_paused()
-                || self.screen != Screen::Playing
+                // A chest, an inventory or chat is drawn over the live world
+                // (Screen.isInGameUi: no blur), so the world keeps moving
+                // behind it instead of freezing on a cached frame.
+                || self.screen.blurs_background(self.pause_menu)
                 || self.pad.touch.editor.is_some())
             && (self.singleplayer_paused()
                 || self.pad.touch.editor.is_some()
