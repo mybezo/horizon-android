@@ -1338,6 +1338,16 @@ fn backend_order(api: GraphicsApi, os: &str, wgpu_backend: bool) -> Vec<wgpu::Ba
     if os == "macos" || wgpu_backend {
         return vec![Backends::default()];
     }
+    // Android has two APIs: the chosen one first, then the other when it gives no
+    // surface, adapter or device (a phone without Vulkan, a GLES driver that refuses).
+    if os == "android" {
+        return match api {
+            GraphicsApi::OpenGl => vec![Backends::GL, Backends::VULKAN],
+            GraphicsApi::Auto | GraphicsApi::Vulkan | GraphicsApi::Dx12 => {
+                vec![Backends::VULKAN, Backends::GL]
+            }
+        };
+    }
     let windows = os == "windows";
     match api {
         GraphicsApi::Auto if windows => vec![Backends::VULKAN, Backends::DX12, Backends::GL],
@@ -1439,6 +1449,21 @@ async fn open_device(
     api: GraphicsApi,
     layers: u32,
 ) -> Result<Opened> {
+    let mut api = api.with_env();
+    if api == GraphicsApi::Auto
+        && cfg!(target_os = "android")
+        && std::env::var_os("WGPU_BACKEND").is_none()
+        && let Some(gpu) = vulkan_gpu_name(window)
+            .await
+            .filter(|name| rogue_vulkan_crashes(name))
+    {
+        log::warn!(
+            "Horizon renderer: {gpu}'s Vulkan driver crashes in its first frame (GE8320 drivers \
+             1.15 and 24.2) or draws terrain in pieces; Auto uses OpenGL ES here, and Video \
+             Settings can still choose Vulkan"
+        );
+        api = GraphicsApi::OpenGl;
+    }
     // A software adapter (WARP, llvmpipe) is a last resort: a later backend may
     // have the real GPU (#3978: a Fermi GPU with no Vulkan and no DX12 driver
     // still has OpenGL).
@@ -1455,6 +1480,32 @@ async fn open_device(
             Err(_) => Err(first),
         },
     }
+}
+/// The name of the GPU Vulkan would give, asked before any device exists: no
+/// surface, no device, so nothing reaches the driver's queue.
+async fn vulkan_gpu_name(window: &Arc<Window>) -> Option<String> {
+    let instance = wgpu::Instance::new(instance_descriptor(
+        wgpu::Backends::VULKAN,
+        Some(window),
+        false,
+    ));
+    let adapter = instance
+        .request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            force_fallback_adapter: false,
+            ..Default::default()
+        })
+        .await
+        .ok()?;
+    Some(adapter.get_info().name)
+}
+/// PowerVR Rogue (GE8320, GE8322, GE8300...) on Vulkan. Starling's diagnostic
+/// reports: the GE8320's drivers 1.15 and 24.2 die with SIGSEGV inside
+/// `vkQueueSubmit` on the first submission, every start; 1.13 draws terrain in
+/// patches with broken water, which OpenGL ES doesn't. The B-Series (BXM) is not
+/// Rogue and keeps Vulkan.
+fn rogue_vulkan_crashes(gpu: &str) -> bool {
+    gpu.contains("PowerVR Rogue")
 }
 /// `open_device`, taking an adapter of the CPU type (software rendering) only
 /// when `allow_cpu`.
@@ -9683,6 +9734,27 @@ mod tests {
         assert!(!is_software(wgpu::DeviceType::DiscreteGpu));
         assert!(!is_software(wgpu::DeviceType::IntegratedGpu));
         assert!(!is_software(wgpu::DeviceType::VirtualGpu));
+    }
+    #[test]
+    fn android_falls_back_to_its_other_api() {
+        use super::{GraphicsApi, backend_order};
+        use wgpu::Backends;
+        let order = |api| backend_order(api, "android", false);
+        assert_eq!(order(GraphicsApi::Auto), [Backends::VULKAN, Backends::GL]);
+        assert_eq!(order(GraphicsApi::Vulkan), [Backends::VULKAN, Backends::GL]);
+        assert_eq!(order(GraphicsApi::OpenGl), [Backends::GL, Backends::VULKAN]);
+    }
+    #[test]
+    fn auto_leaves_vulkan_on_powervr_rogue_only() {
+        use super::rogue_vulkan_crashes;
+        assert!(rogue_vulkan_crashes("PowerVR Rogue GE8320"));
+        assert!(rogue_vulkan_crashes("PowerVR Rogue GE8322"));
+        assert!(
+            !rogue_vulkan_crashes("PowerVR BXM-8-256"),
+            "the B-Series keeps Vulkan"
+        );
+        assert!(!rogue_vulkan_crashes("Mali-G57 MC2"));
+        assert!(!rogue_vulkan_crashes("Adreno (TM) 610"));
     }
     #[test]
     fn auto_tries_vulkan_then_directx_12_then_opengl() {
