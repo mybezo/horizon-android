@@ -297,6 +297,11 @@ impl Game<'_> {
                 if let Some(renderer) = &mut self.renderer {
                     renderer.set_shader_pack(dimension, None, &[]);
                 }
+                // Said in chat too: the world otherwise looks vanilla with no reason given.
+                self.system_message(Text::colored(
+                    format!("Shader pack {name} could not be loaded: {e}"),
+                    0xFF5555,
+                ));
             }
             Err(panic) => {
                 self.shader_pack_failed(name, dimension, &panic);
