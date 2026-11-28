@@ -8371,7 +8371,12 @@ impl Game<'_> {
         batch.blur_at = batch.vertices.len() as u32;
         // PackConfirmScreen takes the open screen's place (it comes back once
         // the prompt is answered): the screen under the prompt isn't drawn.
-        let screen = if self.server_packs.prompt.is_some() {
+        // A server's DialogScreen also takes the open screen's place
+        // (`showDialog` keeps it as the previous screen and returns to it):
+        // a chest under the dialog is neither drawn nor closed.
+        let screen = if self.server_packs.prompt.is_some()
+            || (self.dialog_open() && self.player.is_some())
+        {
             Screen::Playing
         } else {
             self.screen
@@ -16833,7 +16838,7 @@ impl Game<'_> {
                     self.pad.touch.clear_world_gesture();
                 }
                 self.android_sync_pointer();
-                if !matches!(self.screen, Screen::Inventory | Screen::Creative) {
+                if !self.android_container_input() {
                     self.android_menu_touch(touch, event_loop, id);
                     return;
                 }

@@ -4235,6 +4235,11 @@ impl Game<'_> {
             C::MerchantOffers(p) => self.remote_merchant_offers(p),
             C::ContainerClose(_) if self.remote_lectern_closed() => {}
             C::ContainerClose(_) => {
+                // LocalPlayer.clientSideCloseContainer: setScreen(null), which
+                // also ends a dialog shown over the container.
+                if self.screen == Screen::Inventory && self.dialog_open() {
+                    self.close_dialogs();
+                }
                 if self.screen == Screen::Inventory {
                     self.remote_close_local();
                     self.screen = Screen::Playing;
@@ -8719,6 +8724,9 @@ impl Game<'_> {
     }
     /// ClientboundOpenScreenPacket for the menus Horizon draws.
     fn remote_open_screen(&mut self, p: play::OpenScreen) {
+        // MenuScreens.create -> setScreen: the new container screen takes the
+        // place of a dialog that was open (over the last one).
+        self.close_dialogs();
         // A new RecipeBookComponent owns fresh ghost slots and an overlay,
         // even when the server replaces a menu without a close packet.
         self.recipe_ui.reset_screen();

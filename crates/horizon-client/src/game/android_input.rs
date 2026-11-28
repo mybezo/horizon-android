@@ -267,7 +267,7 @@ impl Game<'_> {
             if self.pad_in_menu()
                 && down
                 && mapping == "key.inventory"
-                && matches!(self.screen, Screen::Inventory | Screen::Creative)
+                && self.android_container_input()
             {
                 let _ = self.pad_back();
                 return;
@@ -421,11 +421,12 @@ impl Game<'_> {
                 let _ = self.pad_back();
                 return;
             }
-            if key == KeyCode::KeyE && matches!(self.screen, Screen::Inventory | Screen::Creative) {
+            if key == KeyCode::KeyE && self.android_container_input() {
                 let _ = self.pad_back();
                 return;
             }
             if self.screen == Screen::Inventory
+                && !self.dialog_open()
                 && (self.merchant_key(key) || self.recipe_book_key(key))
             {
                 return;
@@ -469,7 +470,7 @@ impl Game<'_> {
         }
         let translated = self.settings.keys.translate_all(key);
         if translated.is_empty() {
-            if down && matches!(self.screen, Screen::Inventory | Screen::Creative) {
+            if down && self.android_container_input() {
                 let _ = self.key_pressed(key);
             }
         } else {
@@ -541,6 +542,13 @@ impl Game<'_> {
         }
     }
 
+    /// Whether touches and mouse buttons go to the open inventory or container
+    /// screen. A server dialog over it takes them instead (`showDialog` puts the
+    /// DialogScreen in the container screen's place), so its buttons answer.
+    pub(super) fn android_container_input(&self) -> bool {
+        matches!(self.screen, Screen::Inventory | Screen::Creative) && !self.dialog_open()
+    }
+
     fn android_custom_mouse(&mut self, button: MouseButton, down: bool) -> Result<()> {
         if self.screen == Screen::Options && self.options_waiting_for_key() {
             if down {
@@ -548,7 +556,7 @@ impl Game<'_> {
             }
             return Ok(());
         }
-        if self.pad_in_menu() && !matches!(self.screen, Screen::Inventory | Screen::Creative) {
+        if self.pad_in_menu() && !self.android_container_input() {
             let right = button == MouseButton::Right;
             if matches!(button, MouseButton::Left | MouseButton::Right) {
                 let id = self.window.as_ref().map_or(WindowId::dummy(), |w| w.id());
@@ -639,7 +647,7 @@ impl Game<'_> {
         } else {
             MouseButton::Left
         };
-        if matches!(self.screen, Screen::Inventory | Screen::Creative) {
+        if self.android_container_input() {
             self.android_custom_mouse(button, down)
         } else {
             let id = if id == WindowId::dummy() {
@@ -1557,7 +1565,7 @@ impl Game<'_> {
         } else {
             MouseButton::Left
         };
-        if matches!(self.screen, Screen::Inventory | Screen::Creative) {
+        if self.android_container_input() {
             if let Err(e) = self
                 .android_custom_mouse(button, true)
                 .and_then(|()| self.android_custom_mouse(button, false))

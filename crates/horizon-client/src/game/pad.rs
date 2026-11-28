@@ -675,6 +675,11 @@ impl Game<'_> {
             self.close_book();
             return Ok(());
         }
+        // Back on a server dialog is its Escape (the dialog's exit action, when
+        // it allows one), never the container screen's close under it.
+        if self.dialog_open() {
+            return self.dialog_key(KeyCode::Escape, None, None);
+        }
         self.key_pressed(KeyCode::Escape)
     }
 
