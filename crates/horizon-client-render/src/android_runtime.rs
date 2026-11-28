@@ -102,7 +102,12 @@ pub fn configure_worker_limit(limit: u32) {
     WORKER_LIMIT.store(limit.min(64), Ordering::Relaxed);
 }
 pub fn limit_workers(requested: usize) -> usize {
-    worker_limit(requested, WORKER_LIMIT.load(Ordering::Relaxed))
+    let configured = WORKER_LIMIT.load(Ordering::Relaxed);
+    // 32-bit Android has a tight address space: its automatic chunk worker pool
+    // stays small, while an explicit setting is kept.
+    #[cfg(all(target_os = "android", target_pointer_width = "32"))]
+    let configured = if configured == 0 { 2 } else { configured };
+    worker_limit(requested, configured)
 }
 fn worker_limit(requested: usize, limit: u32) -> usize {
     if limit == 0 {
@@ -247,7 +252,13 @@ pub fn sound_cache_budget() -> usize {
     cache_budgets(CACHE_BUDGET_MIB.load(Ordering::Relaxed)).1
 }
 fn cache_budgets(mib: u32) -> (usize, usize) {
-    let bytes = if mib == 0 { 80 } else { mib.min(1024) } as usize * (1 << 20);
+    // The automatic budget is smaller in a 32-bit address space.
+    let automatic = if cfg!(all(target_os = "android", target_pointer_width = "32")) {
+        48
+    } else {
+        80
+    };
+    let bytes = if mib == 0 { automatic } else { mib.min(1024) } as usize * (1 << 20);
     (bytes / 5, bytes - bytes / 5)
 }
 #[cfg(test)]
