@@ -492,10 +492,52 @@ impl Ui {
                 )?;
                 let mut window_origin = [0; 2];
                 env.get_int_array_region(location, 0, &mut window_origin)?;
-                self.bottom.store(
-                    (env.get_field(rect, "bottom", "I")?.i()? - window_origin[1]).max(0),
-                    Ordering::Release,
-                );
+                let mut bottom = env.get_field(rect, "bottom", "I")?.i()? - window_origin[1];
+                // Android 11+: the keyboard's own inset. A floating keyboard
+                // (Gboard's floating mode, a split one) covers nothing and
+                // insets 0, while the visible frame still shrinks for it, which
+                // pushed the chat up over an empty bottom of the screen.
+                let ime = (|| -> jni::errors::Result<Option<i32>> {
+                    let sdk = env
+                        .get_static_field("android/os/Build$VERSION", "SDK_INT", "I")?
+                        .i()?;
+                    if sdk < 30 {
+                        return Ok(None);
+                    }
+                    let insets = env
+                        .call_method(
+                            &self.native,
+                            "getRootWindowInsets",
+                            "()Landroid/view/WindowInsets;",
+                            &[],
+                        )?
+                        .l()?;
+                    if insets.is_null() {
+                        return Ok(None);
+                    }
+                    // WindowInsets.Type.ime().
+                    let keyboard = env
+                        .call_method(
+                            &insets,
+                            "getInsets",
+                            "(I)Landroid/graphics/Insets;",
+                            &[JValue::Int(8)],
+                        )?
+                        .l()?;
+                    let covered = env.get_field(&keyboard, "bottom", "I")?.i()?.max(0);
+                    let height = env
+                        .call_method(&self.native, "getHeight", "()I", &[])?
+                        .i()?;
+                    Ok((height > 0).then_some(height - covered))
+                })();
+                match ime {
+                    Ok(Some(visible)) => bottom = visible,
+                    Ok(None) => {}
+                    Err(_) => {
+                        let _ = env.exception_clear();
+                    }
+                }
+                self.bottom.store(bottom.max(0), Ordering::Release);
                 let mut safe = [0; 4];
                 if self.avoid_cutout.load(Ordering::Acquire)
                     || !self.immersive.load(Ordering::Acquire)
