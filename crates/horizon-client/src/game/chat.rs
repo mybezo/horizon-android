@@ -1138,10 +1138,41 @@ impl Game<'_> {
         if focused {
             batch.height = Self::visible_chat_height(batch);
         }
+        let lift = original_height - batch.height;
+        let start = batch.vertices.len() as u32;
         self.ui
             .chat
             .draw(batch, &self.gui.atlas, self.ticks, focused);
         batch.height = original_height;
+        // A video recording keeps the chat where it sits without the
+        // keyboard: the lifted chat is the window's alone, and the recording
+        // draws it again at the bottom in its place.
+        if lift > 0.0 {
+            self.record_unlifted(batch, start, lift);
+        }
+    }
+    /// The chat lifted `lift` GUI pixels above the keyboard (`start` to now)
+    /// is the window's alone while a video records: the recording gets it
+    /// moved back down where it sits without the keyboard.
+    fn record_unlifted(&mut self, batch: &mut HudBatch, start: u32, lift: f32) {
+        if !self.recording_chat() {
+            return;
+        }
+        let end = batch.vertices.len() as u32;
+        if start >= end {
+            return;
+        }
+        batch.screen_only.push(start..end);
+        let copy = batch.copy_shifted(start..end, lift);
+        batch.record_only.push(copy);
+    }
+    #[cfg(target_os = "android")]
+    fn recording_chat(&self) -> bool {
+        self.recording_elapsed().is_some()
+    }
+    #[cfg(not(target_os = "android"))]
+    fn recording_chat(&self) -> bool {
+        false
     }
     /// `HoverEvent.EntityTooltipInfo.getTooltipLines`: the name when the
     /// event has one, the entity type and the UUID.
@@ -1217,7 +1248,11 @@ impl Game<'_> {
             .chat_opened
             .map_or(0, |t| t.elapsed().as_millis() as u64);
         let draws = screen.draw(&m, mouse, blink, background);
+        let input_start = batch.vertices.len() as u32;
         horizon_client::screen_draw::paint(batch, &self.gui.atlas, &draws);
+        if batch.height < original_height {
+            self.record_unlifted(batch, input_start, original_height - batch.height);
+        }
         self.ui.chat_screen = Some(screen);
         if in_bed {
             let (x, y, w, h) = Self::leave_bed_button(batch.width, batch.height);

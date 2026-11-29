@@ -1028,6 +1028,12 @@ pub struct HudBatch {
     /// The first vertex a video recording leaves out (Android's touch controls
     /// and the recording's own indicator): the frame is recorded before it.
     pub record_at: Option<u32>,
+    /// Vertices only the window shows, never a recording (the chat lifted
+    /// above Android's keyboard).
+    pub screen_only: Vec<std::ops::Range<u32>>,
+    /// Vertices only a recording shows, in the window's place (the same chat
+    /// where it sits without the keyboard).
+    pub record_only: Vec<std::ops::Range<u32>>,
     /// Player object profiles encountered while painting text this frame.
     pub inline_profiles: Vec<serde_json::Value>,
 }
@@ -1083,6 +1089,8 @@ impl HudBatch {
             game_time: 0.0,
             blur_at: 0,
             record_at: None,
+            screen_only: Vec::new(),
+            record_only: Vec::new(),
             inline_profiles: Vec::new(),
         }
     }
@@ -1135,6 +1143,37 @@ impl HudBatch {
             out.push((at..end, Blend::Alpha));
         }
         out
+    }
+    /// Appends a copy of `range` moved down `dy` GUI pixels, with its blends
+    /// and scissors, and returns where the copy is.
+    pub fn copy_shifted(&mut self, range: std::ops::Range<u32>, dy: f32) -> std::ops::Range<u32> {
+        let start = self.vertices.len() as u32;
+        let copied: Vec<HudVertex> = self.vertices[range.start as usize..range.end as usize]
+            .iter()
+            .map(|v| {
+                let mut v = *v;
+                v.pos[1] += dy;
+                v
+            })
+            .collect();
+        self.vertices.extend(copied);
+        let offset = start - range.start;
+        let runs: Vec<_> = self
+            .blends
+            .iter()
+            .filter_map(|(r, blend)| {
+                let (s, e) = (r.start.max(range.start), r.end.min(range.end));
+                let blend = match *blend {
+                    Blend::Depth([x, y, w, h]) => {
+                        Blend::Depth([x, (y as f32 + dy).max(0.0).round() as u32, w, h])
+                    }
+                    other => other,
+                };
+                (s < e).then_some((s + offset..e + offset, blend))
+            })
+            .collect();
+        self.blends.extend(runs);
+        start..self.vertices.len() as u32
     }
     fn runs_in(&self, vertices: std::ops::Range<u32>) -> Vec<(std::ops::Range<u32>, Blend)> {
         let mut runs = self.runs();
@@ -3146,6 +3185,8 @@ mod tests {
                 game_time: 0.0,
                 blur_at: 0,
                 record_at: None,
+                screen_only: Vec::new(),
+                record_only: Vec::new(),
                 inline_profiles: Vec::new(),
             };
             for (image_width, image_height) in [(195, 136), (176, 166), (176, 222)] {

@@ -1511,6 +1511,27 @@ async fn vulkan_gpu_name(window: &Arc<Window>) -> Option<String> {
 fn rogue_vulkan_crashes(gpu: &str) -> bool {
     gpu.contains("PowerVR Rogue")
 }
+/// `range` with the parts in `cut` left out, in order.
+fn without(range: std::ops::Range<u32>, cut: &[std::ops::Range<u32>]) -> Vec<std::ops::Range<u32>> {
+    let mut cut: Vec<_> = cut.iter().filter(|c| !c.is_empty()).cloned().collect();
+    cut.sort_by_key(|c| c.start);
+    let mut parts = Vec::new();
+    let mut at = range.start;
+    for c in cut {
+        if c.start > at {
+            parts.push(at..c.start.min(range.end));
+        }
+        at = at.max(c.end);
+        if at >= range.end {
+            break;
+        }
+    }
+    if at < range.end {
+        parts.push(at..range.end);
+    }
+    parts.retain(|p| !p.is_empty());
+    parts
+}
 /// `open_device`, taking an adapter of the CPU type (software rendering) only
 /// when `allow_cpu`.
 async fn open_device_with(
@@ -5361,14 +5382,52 @@ impl Renderer {
     ) {
         let size = [self.config.width, self.config.height];
         let Some(now) = record else {
-            self.hud
-                .draw_range(encoder, view, &self.depth, hud, size, range);
+            // The recording's own copies never reach the window.
+            for part in without(range, &hud.record_only) {
+                self.hud
+                    .draw_range(encoder, view, &self.depth, hud, size, part);
+            }
             return;
         };
         let cut = hud
             .record_at
             .unwrap_or(range.end)
             .clamp(range.start, range.end);
+        // The window and the recording differ (the chat above the keyboard
+        // in one, where it sits in the other): the recording gets a copy of
+        // the frame as it is before this HUD, and its own HUD on it.
+        let fork = (!hud.screen_only.is_empty() || !hud.record_only.is_empty())
+            .then(|| {
+                let recorder = self.recorder.as_mut()?;
+                recorder.fork(&self.device, encoder, target)
+            })
+            .flatten();
+        if let Some(fork) = fork {
+            for part in without(range.clone(), &hud.record_only) {
+                self.hud
+                    .draw_range(encoder, view, &self.depth, hud, size, part);
+            }
+            let fork_view = fork.create_view(&wgpu::TextureViewDescriptor {
+                format: Some(fork.format().remove_srgb_suffix()),
+                ..Default::default()
+            });
+            let mut parts = without(range.start..cut, &hud.screen_only);
+            parts.extend(
+                hud.record_only
+                    .iter()
+                    .map(|r| r.start.max(range.start)..r.end.min(range.end))
+                    .filter(|r| !r.is_empty()),
+            );
+            parts.sort_by_key(|r| r.start);
+            for part in parts {
+                self.hud
+                    .draw_range(encoder, &fork_view, &self.depth, hud, size, part);
+            }
+            if let Some(recorder) = &mut self.recorder {
+                recorder.capture(&self.device, encoder, &fork, now);
+            }
+            return;
+        }
         self.hud
             .draw_range(encoder, view, &self.depth, hud, size, range.start..cut);
         if let Some(recorder) = &mut self.recorder {
@@ -8792,14 +8851,16 @@ impl Renderer {
             pass.draw(0..4, first..first + crosshair);
         }
         let blur_at = menu_blur.map_or(0, |_| frame.hud.blur_at);
-        self.hud.draw_range(
-            &mut encoder,
-            &view_target,
-            &self.depth,
-            frame.hud,
-            [self.config.width, self.config.height],
-            0..blur_at,
-        );
+        for part in without(0..blur_at, &frame.hud.record_only) {
+            self.hud.draw_range(
+                &mut encoder,
+                &view_target,
+                &self.depth,
+                frame.hud,
+                [self.config.width, self.config.height],
+                part,
+            );
+        }
         if let Some(radius) = menu_blur {
             let format = self.config.format;
             let device = &self.device;
@@ -9806,6 +9867,15 @@ mod tests {
         assert!(!is_software(wgpu::DeviceType::DiscreteGpu));
         assert!(!is_software(wgpu::DeviceType::IntegratedGpu));
         assert!(!is_software(wgpu::DeviceType::VirtualGpu));
+    }
+    #[test]
+    fn hud_ranges_leave_out_their_cuts() {
+        use super::without;
+        assert_eq!(without(0..10, &[]), vec![0..10]);
+        assert_eq!(without(0..10, &[3..5]), vec![0..3, 5..10]);
+        assert_eq!(without(0..10, &[7..9, 2..4]), vec![0..2, 4..7, 9..10]);
+        assert_eq!(without(4..10, &[0..6, 9..20]), vec![6..9]);
+        assert_eq!(without(0..10, &[0..10]), Vec::<std::ops::Range<u32>>::new());
     }
     #[test]
     fn android_falls_back_to_its_other_api() {

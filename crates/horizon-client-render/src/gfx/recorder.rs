@@ -68,6 +68,8 @@ pub(super) struct Recorder {
     planes: Option<Planes>,
     /// A copy of a frame that cannot be sampled (a swapchain image).
     grab: Option<wgpu::Texture>,
+    /// The frame the recording's own HUD is drawn on (`fork`).
+    fork: Option<wgpu::Texture>,
     pub(super) dropped: u64,
 }
 
@@ -178,6 +180,7 @@ impl Recorder {
             layout,
             planes: None,
             grab: None,
+            fork: None,
             dropped: 0,
         }
     }
@@ -235,6 +238,41 @@ impl Recorder {
             });
         }
         self.planes.as_mut().expect("recorder planes")
+    }
+
+    /// A copy of `frame` as drawn so far, for a recording whose HUD differs
+    /// from the window's (`HudBatch::record_only`); None when the frame can't
+    /// be copied (the recording then takes the window's frame).
+    pub(super) fn fork(
+        &mut self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        frame: &wgpu::Texture,
+    ) -> Option<wgpu::Texture> {
+        if !frame.usage().contains(wgpu::TextureUsages::COPY_SRC) {
+            return None;
+        }
+        if self
+            .fork
+            .as_ref()
+            .is_none_or(|f| f.size() != frame.size() || f.format() != frame.format())
+        {
+            self.fork = Some(device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("Horizon recorder HUD frame"),
+                size: frame.size(),
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: frame.format(),
+                usage: wgpu::TextureUsages::COPY_DST
+                    | wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[frame.format().remove_srgb_suffix()],
+            }));
+        }
+        let fork = self.fork.clone()?;
+        encoder.copy_texture_to_texture(frame.as_image_copy(), fork.as_image_copy(), frame.size());
+        Some(fork)
     }
 
     /// Records `frame` as drawn so far into this frame's commands, when a
