@@ -1591,7 +1591,8 @@ impl Loading {
                     // Nothing to record before the game has started.
                     InGameMenuAction::ToggleRecording
                     | InGameMenuAction::CycleRecordFps
-                    | InGameMenuAction::ToggleRecordCursor => {}
+                    | InGameMenuAction::ToggleRecordCursor
+                    | InGameMenuAction::CycleRecordResolution => {}
                     InGameMenuAction::ForceKill => {
                         let _ = self.menu.controls.settings.save();
                         std::process::exit(0);

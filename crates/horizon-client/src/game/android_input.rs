@@ -736,6 +736,7 @@ impl Game<'_> {
                 InGameMenuAction::ToggleRecording => self.toggle_recording(),
                 InGameMenuAction::CycleRecordFps => self.cycle_recording_fps(),
                 InGameMenuAction::ToggleRecordCursor => self.toggle_recording_cursor(),
+                InGameMenuAction::CycleRecordResolution => self.cycle_recording_height(),
                 InGameMenuAction::OpenControlEditor => {
                     self.pad.touch.open_editor();
                     self.android_sync_pointer();

@@ -15187,6 +15187,7 @@ impl Game<'_> {
                 self.pad.touch_ui.recording = recording.is_some();
                 self.pad.touch_ui.record_fps = self.recording_fps();
                 self.pad.touch_ui.record_cursor = self.recording_cursor();
+                self.pad.touch_ui.record_height = self.recording_height();
                 if let Some(elapsed) = recording {
                     // The recording's badge: over the controls, never in the video.
                     let mut ui =

@@ -28,6 +28,8 @@ pub struct TouchUi {
     /// (Advanced tab), as the game's options hold them.
     pub record_fps: u32,
     pub record_cursor: bool,
+    /// The recording's rows (480, 720, 1080).
+    pub record_height: u32,
     pub floating_drag: Option<(u64, [f32; 2], bool)>,
     pub hub_tab: u8,
     pub hub_scroll: f32,
@@ -87,6 +89,7 @@ impl Default for TouchUi {
             recording: false,
             record_fps: 30,
             record_cursor: false,
+            record_height: 720,
             floating_drag: None,
             hub_tab: 0,
             hub_scroll: 0.0,
@@ -137,6 +140,8 @@ pub enum InGameMenuAction {
     CycleRecordFps,
     /// Advanced tab: whether the virtual mouse is in the video.
     ToggleRecordCursor,
+    /// Advanced tab: the next recording's resolution (720p, 1080p, 480p).
+    CycleRecordResolution,
     OpenControlEditor,
     SetControlStyle(crate::touch::ControlStyle),
     SelectPreset(String),
@@ -2633,6 +2638,9 @@ impl TouchUi {
                 if inside([cx + half + 10.0, rec_y, half, 42.0]) {
                     return Some(InGameMenuAction::ToggleRecordCursor);
                 }
+                if inside([cx, rec_y + 50.0, cw, 42.0]) {
+                    return Some(InGameMenuAction::CycleRecordResolution);
+                }
             }
         }
 
@@ -2868,7 +2876,7 @@ impl TouchUi {
             2 => 410.0,
             3 if settings.control_style == ControlStyle::GoyControl => 350.0,
             3 => 242.0,
-            _ => 418.0,
+            _ => 468.0,
         };
         let max_scroll = (content_height - body_h).max(0.0);
         self.hub_max_scroll.set(max_scroll);
@@ -3839,6 +3847,16 @@ impl TouchUi {
                     ui.border(x, rec_y, half, 42.0, 8.0, border_c);
                     ui.centered_fit(Face::SemiBold, 11.0, [x, rec_y, half, 42.0], text_c, label);
                 }
+                let res_y = rec_y + 50.0;
+                ui.rounded(cx, res_y, cw, 42.0, 8.0, card_bg);
+                ui.border(cx, res_y, cw, 42.0, 8.0, border_c);
+                ui.centered_fit(
+                    Face::SemiBold,
+                    11.0,
+                    [cx, res_y, cw, 42.0],
+                    text_c,
+                    &format!("Resolution: {}p", self.record_height),
+                );
             }
         }
 
