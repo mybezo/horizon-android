@@ -1154,7 +1154,7 @@ impl Game<'_> {
     /// The chat lifted `lift` GUI pixels above the keyboard (`start` to now)
     /// is the window's alone while a video records: the recording gets it
     /// moved back down where it sits without the keyboard.
-    fn record_unlifted(&mut self, batch: &mut HudBatch, start: u32, lift: f32) {
+    fn record_unlifted(&self, batch: &mut HudBatch, start: u32, lift: f32) {
         if !self.recording_chat() {
             return;
         }
