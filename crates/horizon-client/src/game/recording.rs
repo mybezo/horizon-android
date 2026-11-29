@@ -12,11 +12,59 @@ use std::time::Duration;
 const HEIGHTS: [u32; 3] = [720, 1080, 480];
 /// The frame rates the hub offers, the first the default.
 const FRAME_RATES: [u32; 3] = [30, 60, 24];
-/// options.txt keys (Horizon's own): the frame rate, the virtual mouse in the
-/// video, and the rows.
-const FPS_KEY: &str = "horizonRecordFps";
-const CURSOR_KEY: &str = "horizonRecordCursor";
-const HEIGHT_KEY: &str = "horizonRecordHeight";
+/// The hub's recording choices, kept in the game folder's `recording.txt`
+/// (`fps:30`, `height:720`, `cursor:false`): options.txt keeps only the
+/// options it knows.
+#[derive(Clone, Copy)]
+struct Prefs {
+    fps: u32,
+    height: u32,
+    cursor: bool,
+}
+
+fn prefs_path() -> std::path::PathBuf {
+    crate::backend::game_home().join("recording.txt")
+}
+
+static PREFS: std::sync::Mutex<Option<Prefs>> = std::sync::Mutex::new(None);
+
+/// The choices, read once from the file.
+fn prefs() -> Prefs {
+    let mut cached = PREFS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    *cached.get_or_insert_with(|| {
+        let text = std::fs::read_to_string(prefs_path()).unwrap_or_default();
+        let value = |key: &str| {
+            text.lines()
+                .find_map(|line| line.strip_prefix(key)?.strip_prefix(':'))
+                .map(str::trim)
+        };
+        let number = |key| value(key).and_then(|v| v.parse::<i32>().ok()).unwrap_or(0);
+        Prefs {
+            fps: offered(number("fps"), &FRAME_RATES),
+            height: offered(number("height"), &HEIGHTS),
+            cursor: value("cursor") == Some("true"),
+        }
+    })
+}
+
+/// Changes the choices and writes them back.
+fn update_prefs(change: impl FnOnce(&mut Prefs)) -> Prefs {
+    let mut prefs = prefs();
+    change(&mut prefs);
+    *PREFS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(prefs);
+    let text = format!(
+        "fps:{}\nheight:{}\ncursor:{}\n",
+        prefs.fps, prefs.height, prefs.cursor
+    );
+    if let Err(e) = std::fs::write(prefs_path(), text) {
+        log::warn!("Horizon: could not save {}: {e}", prefs_path().display());
+    }
+    prefs
+}
 
 /// H.264 bitrate: 8 Mbit/s for 720p at 30 fps, following the pixels a second,
 /// light enough for a phone to keep playing.
@@ -67,32 +115,26 @@ fn file_name(dir: &std::path::Path) -> String {
 impl Game<'_> {
     /// The frame rate recordings use (Advanced tab of the hub).
     pub(super) fn recording_fps(&self) -> u32 {
-        offered(self.settings.file.int(FPS_KEY), &FRAME_RATES)
+        prefs().fps
     }
     /// The rows recordings use (Advanced tab of the hub).
     pub(super) fn recording_height(&self) -> u32 {
-        offered(self.settings.file.int(HEIGHT_KEY), &HEIGHTS)
+        prefs().height
+    }
+    /// Whether the virtual mouse is in the video.
+    pub(super) fn recording_cursor(&self) -> bool {
+        prefs().cursor
     }
     /// The hub's Resolution: 720p, 1080p, 480p, then 720p again.
     pub(super) fn cycle_recording_height(&mut self) {
-        use horizon_client::options_file::V;
-        let height = next(self.recording_height(), &HEIGHTS);
-        self.settings.file.set(HEIGHT_KEY, V::Int(height as i32));
-        self.settings.save(&Self::options_path());
+        let height = update_prefs(|p| p.height = next(p.height, &HEIGHTS)).height;
         if self.recording_elapsed().is_some() {
             self.system_message(Text::literal(format!("The next recording is {height}p.")));
         }
     }
-    /// Whether the virtual mouse is in the video.
-    pub(super) fn recording_cursor(&self) -> bool {
-        self.settings.file.bool(CURSOR_KEY)
-    }
     /// The hub's Recording FPS: 30, 60, 24, then 30 again.
     pub(super) fn cycle_recording_fps(&mut self) {
-        use horizon_client::options_file::V;
-        let fps = next(self.recording_fps(), &FRAME_RATES);
-        self.settings.file.set(FPS_KEY, V::Int(fps as i32));
-        self.settings.save(&Self::options_path());
+        let fps = update_prefs(|p| p.fps = next(p.fps, &FRAME_RATES)).fps;
         if self.recording_elapsed().is_some() {
             self.system_message(Text::literal(format!(
                 "The next recording runs at {fps} fps."
@@ -100,10 +142,7 @@ impl Game<'_> {
         }
     }
     pub(super) fn toggle_recording_cursor(&mut self) {
-        use horizon_client::options_file::V;
-        let next = !self.recording_cursor();
-        self.settings.file.set(CURSOR_KEY, V::Bool(next));
-        self.settings.save(&Self::options_path());
+        update_prefs(|p| p.cursor = !p.cursor);
     }
 
     /// How long the current recording has run.
