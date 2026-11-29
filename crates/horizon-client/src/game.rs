@@ -15131,6 +15131,11 @@ impl Game<'_> {
                     self.pad.touch.settings.virtual_mouse_pointer_scale,
                 );
             }
+            // The hub's "Cursor in video": the pointer joins the recording.
+            #[cfg(target_os = "android")]
+            if self.pad.touch_ui.virtual_mouse && self.recording_cursor() {
+                hud.record_at = Some(hud.vertices.len() as u32);
+            }
             let in_menu = self.pad_in_menu();
             let waiting_for_key = self.screen == Screen::Options && self.options_waiting_for_key();
             let hud_in_menu = in_menu && !waiting_for_key;
@@ -15180,6 +15185,8 @@ impl Game<'_> {
                     .draw(&mut hud, &self.gui.atlas, self.pad_in_menu());
                 let recording = self.recording_elapsed();
                 self.pad.touch_ui.recording = recording.is_some();
+                self.pad.touch_ui.record_fps = self.recording_fps();
+                self.pad.touch_ui.record_cursor = self.recording_cursor();
                 if let Some(elapsed) = recording {
                     // The recording's badge: over the controls, never in the video.
                     let mut ui =

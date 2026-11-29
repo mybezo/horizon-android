@@ -24,6 +24,10 @@ pub struct TouchUi {
     pub floating_menu: bool,
     /// A video recording runs (the hub's Record button shows Stop).
     pub recording: bool,
+    /// The recording's frame rate and whether the virtual mouse is in it
+    /// (Advanced tab), as the game's options hold them.
+    pub record_fps: u32,
+    pub record_cursor: bool,
     pub floating_drag: Option<(u64, [f32; 2], bool)>,
     pub hub_tab: u8,
     pub hub_scroll: f32,
@@ -81,6 +85,8 @@ impl Default for TouchUi {
             expanded: false,
             floating_menu: false,
             recording: false,
+            record_fps: 30,
+            record_cursor: false,
             floating_drag: None,
             hub_tab: 0,
             hub_scroll: 0.0,
@@ -127,6 +133,10 @@ pub enum InGameMenuAction {
     Close,
     /// The hub's Record button: start or stop a video recording.
     ToggleRecording,
+    /// Advanced tab: the next recording's frame rate (24, 30, 60).
+    CycleRecordFps,
+    /// Advanced tab: whether the virtual mouse is in the video.
+    ToggleRecordCursor,
     OpenControlEditor,
     SetControlStyle(crate::touch::ControlStyle),
     SelectPreset(String),
@@ -2616,6 +2626,13 @@ impl TouchUi {
                     self.floating_menu = false;
                     return Some(InGameMenuAction::OpenLogs);
                 }
+                let rec_y = body_y + 360.0;
+                if inside([cx, rec_y, half, 42.0]) {
+                    return Some(InGameMenuAction::CycleRecordFps);
+                }
+                if inside([cx + half + 10.0, rec_y, half, 42.0]) {
+                    return Some(InGameMenuAction::ToggleRecordCursor);
+                }
             }
         }
 
@@ -2851,7 +2868,7 @@ impl TouchUi {
             2 => 410.0,
             3 if settings.control_style == ControlStyle::GoyControl => 350.0,
             3 => 242.0,
-            _ => 340.0,
+            _ => 418.0,
         };
         let max_scroll = (content_height - body_h).max(0.0);
         self.hub_max_scroll.set(max_scroll);
@@ -3800,6 +3817,28 @@ impl TouchUi {
                     text_c,
                     "Open Logs",
                 );
+                // The video recording (the header's Record button).
+                ui.text(
+                    Face::SemiBold,
+                    10.2,
+                    cx,
+                    body_y + 342.0,
+                    muted_c,
+                    "VIDEO RECORDING",
+                );
+                let rec_y = body_y + 360.0;
+                let fps_label = format!("Recording FPS: {}", self.record_fps);
+                let cursor_label = if self.record_cursor {
+                    "Cursor in video: ON"
+                } else {
+                    "Cursor in video: OFF"
+                };
+                for (i, label) in [fps_label.as_str(), cursor_label].into_iter().enumerate() {
+                    let x = cx + i as f32 * (half + 10.0);
+                    ui.rounded(x, rec_y, half, 42.0, 8.0, card_bg);
+                    ui.border(x, rec_y, half, 42.0, 8.0, border_c);
+                    ui.centered_fit(Face::SemiBold, 11.0, [x, rec_y, half, 42.0], text_c, label);
+                }
             }
         }
 

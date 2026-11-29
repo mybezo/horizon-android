@@ -7,11 +7,19 @@ use horizon_client::text::Text;
 use std::cell::RefCell;
 use std::time::Duration;
 
-/// Rows of the recording (its width follows the screen's aspect), frames a
-/// second, and the H.264 bitrate: light enough for a phone to keep playing.
+/// Rows of the recording (its width follows the screen's aspect).
 const HEIGHT: u32 = 720;
-const FPS: u32 = 30;
-const BITRATE: i32 = 8_000_000;
+/// The frame rates the hub offers, the first the default.
+const FRAME_RATES: [u32; 3] = [30, 60, 24];
+/// options.txt keys (Horizon's own): the frame rate, and the virtual mouse in the video.
+const FPS_KEY: &str = "horizonRecordFps";
+const CURSOR_KEY: &str = "horizonRecordCursor";
+
+/// H.264 bitrate for `fps`: 8 Mbit/s at 30, more for 60, light enough for a
+/// phone to keep playing.
+fn bitrate(fps: u32) -> i32 {
+    (8_000_000 * fps as i32 / 30).clamp(6_000_000, 14_000_000)
+}
 
 thread_local! {
     /// The recording in progress, and the ones still writing their file.
@@ -36,6 +44,42 @@ fn file_name(dir: &std::path::Path) -> String {
 }
 
 impl Game<'_> {
+    /// The frame rate recordings use (Advanced tab of the hub).
+    pub(super) fn recording_fps(&self) -> u32 {
+        let fps = self.settings.file.int(FPS_KEY) as u32;
+        if FRAME_RATES.contains(&fps) {
+            fps
+        } else {
+            FRAME_RATES[0]
+        }
+    }
+    /// Whether the virtual mouse is in the video.
+    pub(super) fn recording_cursor(&self) -> bool {
+        self.settings.file.bool(CURSOR_KEY)
+    }
+    /// The hub's Recording FPS: 30, 60, 24, then 30 again.
+    pub(super) fn cycle_recording_fps(&mut self) {
+        use horizon_client::options_file::V;
+        let at = FRAME_RATES
+            .iter()
+            .position(|&f| f == self.recording_fps())
+            .unwrap_or(0);
+        let next = FRAME_RATES[(at + 1) % FRAME_RATES.len()];
+        self.settings.file.set(FPS_KEY, V::Int(next as i32));
+        self.settings.save(&Self::options_path());
+        if self.recording_elapsed().is_some() {
+            self.system_message(Text::literal(format!(
+                "The next recording runs at {next} fps."
+            )));
+        }
+    }
+    pub(super) fn toggle_recording_cursor(&mut self) {
+        use horizon_client::options_file::V;
+        let next = !self.recording_cursor();
+        self.settings.file.set(CURSOR_KEY, V::Bool(next));
+        self.settings.save(&Self::options_path());
+    }
+
     /// How long the current recording has run.
     pub(super) fn recording_elapsed(&self) -> Option<Duration> {
         ACTIVE.with(|a| a.borrow().as_ref().map(|r| r.started.elapsed()))
@@ -51,18 +95,22 @@ impl Game<'_> {
     }
 
     fn start_recording(&mut self) {
+        if self.renderer.is_none() {
+            return;
+        }
+        let dir = crate::backend::game_home().join("recordings");
+        let path = dir.join(file_name(&dir));
+        let fps = self.recording_fps();
+        let sound = horizon_client_render::audio::capture::start();
+        let recording = crate::recorder::Recording::start(path, bitrate(fps), fps as i32, sound);
         let Some(renderer) = self.renderer.as_mut() else {
             return;
         };
-        let dir = crate::backend::game_home().join("recordings");
-        let path = dir.join(file_name(&dir));
-        let sound = horizon_client_render::audio::capture::start();
-        let recording = crate::recorder::Recording::start(path, BITRATE, FPS as i32, sound);
-        renderer.start_recording(recording.frames.clone(), HEIGHT, FPS);
+        renderer.start_recording(recording.frames.clone(), HEIGHT, fps);
         log::info!("Horizon: recording to {}", recording.path.display());
         ACTIVE.with(|a| *a.borrow_mut() = Some(recording));
         self.system_message(Text::colored(
-            "Recording started (720p, 30 fps). The touch controls are left out.",
+            format!("Recording started (720p, {fps} fps). The touch controls are left out."),
             0xFF5555,
         ));
     }

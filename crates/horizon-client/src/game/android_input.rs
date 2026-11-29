@@ -734,6 +734,8 @@ impl Game<'_> {
             match menu_act {
                 InGameMenuAction::Close => {}
                 InGameMenuAction::ToggleRecording => self.toggle_recording(),
+                InGameMenuAction::CycleRecordFps => self.cycle_recording_fps(),
+                InGameMenuAction::ToggleRecordCursor => self.toggle_recording_cursor(),
                 InGameMenuAction::OpenControlEditor => {
                     self.pad.touch.open_editor();
                     self.android_sync_pointer();
