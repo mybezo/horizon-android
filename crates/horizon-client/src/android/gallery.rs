@@ -138,7 +138,16 @@ fn save_file(file: &Path, kind: Kind) -> std::result::Result<(), String> {
     std::thread::Builder::new()
         .name("Gallery export".into())
         .spawn(move || {
+            // A recording lives in the app's private storage only until the
+            // gallery has its copy: the player can neither see nor delete it there.
+            let recording = (request.kind == Kind::Video).then(|| request.file.clone());
             let result = write(request).map_err(|e| e.to_string());
+            if result.is_ok()
+                && let Some(file) = recording
+                && let Err(e) = std::fs::remove_file(&file)
+            {
+                log::warn!("Horizon: could not remove {}: {e}", file.display());
+            }
             PERMISSION_PENDING.store(false, Ordering::Relaxed);
             RESULTS
                 .get_or_init(Mutex::default)

@@ -1,6 +1,7 @@
 //! Video recording (Horizon, Android, off until started): the game as drawn
-//! before the touch controls, with its sound, into an MP4 in the game folder's
-//! `recordings`, then exported to Movies/HorizonAndroid.
+//! before the touch controls, with its sound, into an MP4 in the app's own
+//! `recordings`, then moved to Movies/HorizonAndroid (the gallery export
+//! removes the private copy once the gallery has it).
 use super::Game;
 use horizon_client::text::Text;
 use std::cell::RefCell;
@@ -112,9 +113,7 @@ impl Game<'_> {
                             summary.seconds,
                             if summary.audio { "" } else { ", without sound" }
                         ),
-                        Err(e) => format!(
-                            "Recording saved in the game folder (recordings), not the gallery: {e}"
-                        ),
+                        Err(e) => format!("Recording could not be exported to the gallery: {e}"),
                     }
                 }
                 Err(e) => format!("Recording failed: {e}"),
