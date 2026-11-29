@@ -247,6 +247,8 @@ mod pumpkin;
 mod quick_actions;
 mod raids;
 mod recipe_book;
+#[cfg(target_os = "android")]
+mod recording;
 mod remote;
 mod remote_camera;
 mod remote_chat;
@@ -15090,6 +15092,12 @@ impl Game<'_> {
             Vec::new()
         };
         let mut hud = horizon_client::spans::time("hud", || self.hud(size));
+        // A video recording keeps the game as drawn so far: the virtual mouse,
+        // the touch controls and the recording's own badge come after.
+        #[cfg(target_os = "android")]
+        {
+            hud.record_at = Some(hud.vertices.len() as u32);
+        }
         #[cfg(target_os = "android")]
         {
             self.pad.touch.auxiliary_only =
@@ -15170,6 +15178,45 @@ impl Game<'_> {
                 self.pad
                     .touch_ui
                     .draw(&mut hud, &self.gui.atlas, self.pad_in_menu());
+                let recording = self.recording_elapsed();
+                self.pad.touch_ui.recording = recording.is_some();
+                if let Some(elapsed) = recording {
+                    // The recording's badge: over the controls, never in the video.
+                    let mut ui =
+                        horizon_client::ui_theme::Ui::mobile(&self.gui.atlas, &mut hud, (0.0, 0.0));
+                    let secs = elapsed.as_secs();
+                    let label = format!("REC {:02}:{:02}", secs / 60, secs % 60);
+                    let bw = 74.0;
+                    let bx = (ui.w - bw) * 0.5;
+                    let by = 6.0;
+                    ui.rounded(
+                        bx,
+                        by,
+                        bw,
+                        20.0,
+                        10.0,
+                        horizon_client::hud::rgba(0, 0, 0, 160),
+                    );
+                    // Blinks once a second.
+                    if elapsed.subsec_millis() < 600 {
+                        ui.rounded(
+                            bx + 8.0,
+                            by + 6.0,
+                            8.0,
+                            8.0,
+                            4.0,
+                            horizon_client::hud::rgba(235, 50, 50, 255),
+                        );
+                    }
+                    ui.centered_fit(
+                        horizon_client::ui_theme::Face::SemiBold,
+                        9.5,
+                        [bx + 14.0, by, bw - 16.0, 20.0],
+                        horizon_client::hud::rgba(255, 255, 255, 255),
+                        &label,
+                    );
+                    ui.finish();
+                }
                 self.pad.touch_ui.draw_floating_menu(
                     &mut hud,
                     &self.gui.atlas,

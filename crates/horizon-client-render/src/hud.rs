@@ -1025,6 +1025,9 @@ pub struct HudBatch {
     pub game_time: f32,
     /// Screen's first vertex: the preceding HUD is part of its blurred background.
     pub blur_at: u32,
+    /// The first vertex a video recording leaves out (Android's touch controls
+    /// and the recording's own indicator): the frame is recorded before it.
+    pub record_at: Option<u32>,
     /// Player object profiles encountered while painting text this frame.
     pub inline_profiles: Vec<serde_json::Value>,
 }
@@ -1079,6 +1082,7 @@ impl HudBatch {
             glint_alpha: 0.75,
             game_time: 0.0,
             blur_at: 0,
+            record_at: None,
             inline_profiles: Vec::new(),
         }
     }
@@ -3141,6 +3145,7 @@ mod tests {
                 glint_alpha: 0.75,
                 game_time: 0.0,
                 blur_at: 0,
+                record_at: None,
                 inline_profiles: Vec::new(),
             };
             for (image_width, image_height) in [(195, 136), (176, 166), (176, 222)] {

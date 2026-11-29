@@ -1588,6 +1588,8 @@ impl Loading {
             {
                 match hub_act {
                     InGameMenuAction::Close => {}
+                    // Nothing to record before the game has started.
+                    InGameMenuAction::ToggleRecording => {}
                     InGameMenuAction::ForceKill => {
                         let _ = self.menu.controls.settings.save();
                         std::process::exit(0);

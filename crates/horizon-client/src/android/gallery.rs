@@ -13,6 +13,38 @@ use std::{
 };
 static RESULTS: OnceLock<Mutex<Vec<std::result::Result<String, String>>>> = OnceLock::new();
 static PERMISSION_PENDING: AtomicBool = AtomicBool::new(false);
+/// What a file is, which says where MediaStore keeps it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Screenshot,
+    // A performance report's export goes to Downloads; nothing sends one here yet.
+    #[allow(dead_code)]
+    Report,
+    Video,
+}
+impl Kind {
+    fn folder(self) -> &'static str {
+        match self {
+            Self::Screenshot => "Pictures",
+            Self::Report => "Download",
+            Self::Video => "Movies",
+        }
+    }
+    fn mime(self) -> &'static str {
+        match self {
+            Self::Screenshot => "image/png",
+            Self::Report => "application/x-ndjson",
+            Self::Video => "video/mp4",
+        }
+    }
+    fn label(self) -> &'static str {
+        match self {
+            Self::Screenshot => "Screenshot",
+            Self::Report => "Performance report",
+            Self::Video => "Recording",
+        }
+    }
+}
 struct Request {
     vm: JavaVM,
     activity: GlobalRef,
@@ -20,7 +52,7 @@ struct Request {
     sdk: i32,
     legacy_dir: Option<PathBuf>,
     file: PathBuf,
-    report: bool,
+    kind: Kind,
 }
 fn permission(env: &mut JNIEnv<'_>, activity: &JObject<'_>) -> jni::errors::Result<bool> {
     let name = JObject::from(env.new_string("android.permission.WRITE_EXTERNAL_STORAGE")?);
@@ -35,9 +67,13 @@ fn permission(env: &mut JNIEnv<'_>, activity: &JObject<'_>) -> jni::errors::Resu
         == 0)
 }
 pub fn save(file: &Path) -> std::result::Result<(), String> {
-    save_file(file, false)
+    save_file(file, Kind::Screenshot)
 }
-fn save_file(file: &Path, report: bool) -> std::result::Result<(), String> {
+/// An MP4 recording, into Movies/HorizonAndroid.
+pub fn save_video(file: &Path) -> std::result::Result<(), String> {
+    save_file(file, Kind::Video)
+}
+fn save_file(file: &Path, kind: Kind) -> std::result::Result<(), String> {
     let request = crate::platform::with_context(|env, activity| {
         let sdk = env
             .get_static_field("android/os/Build$VERSION", "SDK_INT", "I")?
@@ -68,8 +104,7 @@ fn save_file(file: &Path, report: bool) -> std::result::Result<(), String> {
             )?
             .l()?;
         let legacy_dir = if sdk <= 28 {
-            let pictures =
-                JObject::from(env.new_string(if report { "Download" } else { "Pictures" })?);
+            let pictures = JObject::from(env.new_string(kind.folder())?);
             let dir = env
                 .call_static_method(
                     "android/os/Environment",
@@ -93,7 +128,7 @@ fn save_file(file: &Path, report: bool) -> std::result::Result<(), String> {
             sdk,
             legacy_dir,
             file: file.to_owned(),
-            report,
+            kind,
         })
     });
     let Some(request) = request else {
@@ -101,7 +136,7 @@ fn save_file(file: &Path, report: bool) -> std::result::Result<(), String> {
         return Err("Android could not open file export".into());
     };
     std::thread::Builder::new()
-        .name("Screenshot gallery".into())
+        .name("Gallery export".into())
         .spawn(move || {
             let result = write(request).map_err(|e| e.to_string());
             PERMISSION_PENDING.store(false, Ordering::Relaxed);
@@ -187,26 +222,13 @@ fn write(request: Request) -> Result<String> {
     let result = (|| -> Result<String> {
         let values = env.new_object("android/content/ContentValues", "()V", &[])?;
         put(&mut env, &values, "_display_name", name)?;
-        put(
-            &mut env,
-            &values,
-            "mime_type",
-            if request.report {
-                "application/x-ndjson"
-            } else {
-                "image/png"
-            },
-        )?;
+        put(&mut env, &values, "mime_type", request.kind.mime())?;
         if request.sdk >= 29 {
             put(
                 &mut env,
                 &values,
                 "relative_path",
-                if request.report {
-                    "Download/HorizonAndroid"
-                } else {
-                    "Pictures/HorizonAndroid"
-                },
+                &format!("{}/HorizonAndroid", request.kind.folder()),
             )?;
             pending(&mut env, &values, 1)?;
         } else if let Some(dir) = &request.legacy_dir {
@@ -241,20 +263,28 @@ fn write(request: Request) -> Result<String> {
             }
             put(&mut env, &values, "_data", &output.to_string_lossy())?;
         }
-        let images = if request.report && request.sdk >= 29 {
+        let report = request.kind == Kind::Report;
+        let images = if report && request.sdk >= 29 {
             env.get_static_field(
                 "android/provider/MediaStore$Downloads",
                 "EXTERNAL_CONTENT_URI",
                 "Landroid/net/Uri;",
             )?
             .l()?
-        } else if request.report {
+        } else if report {
             let volume = JObject::from(env.new_string("external")?);
             env.call_static_method(
                 "android/provider/MediaStore$Files",
                 "getContentUri",
                 "(Ljava/lang/String;)Landroid/net/Uri;",
                 &[JValue::Object(&volume)],
+            )?
+            .l()?
+        } else if request.kind == Kind::Video {
+            env.get_static_field(
+                "android/provider/MediaStore$Video$Media",
+                "EXTERNAL_CONTENT_URI",
+                "Landroid/net/Uri;",
             )?
             .l()?
         } else {
@@ -274,7 +304,7 @@ fn write(request: Request) -> Result<String> {
             )?
             .l()?;
         if row.is_null() {
-            return Err("MediaStore did not create an image".into());
+            return Err("MediaStore did not create the file".into());
         }
         let mode = JObject::from(env.new_string("w")?);
         let fd = env
@@ -301,16 +331,8 @@ fn write(request: Request) -> Result<String> {
         }
         Ok(format!(
             "{} saved to {}/HorizonAndroid/{name}",
-            if request.report {
-                "Performance report"
-            } else {
-                "Screenshot"
-            },
-            if request.report {
-                "Download"
-            } else {
-                "Pictures"
-            }
+            request.kind.label(),
+            request.kind.folder()
         ))
     })();
     if result.is_err() && !row.is_null() {

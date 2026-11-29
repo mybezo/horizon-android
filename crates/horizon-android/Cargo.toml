@@ -21,6 +21,9 @@ regex = "1"
 horizon-hdr = { path = "../horizon-hdr" }
 horizon-shader-api = { path = "../horizon-shader-api" }
 jni = "0.21"
+# Video recording: the hardware H.264/AAC encoders and the MP4 muxer (NDK media).
+ndk = { version = "0.9", default-features = false, features = ["media"] }
+ndk-sys = { version = "0.6", features = ["media"] }
 getrandom = "0.3"
 url = "2"
 horizon-assets = { path = "../horizon-assets" }

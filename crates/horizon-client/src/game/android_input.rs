@@ -243,6 +243,12 @@ impl Game<'_> {
             }
         }
         if let Some(mapping) = name.strip_prefix("action:") {
+            if mapping == "horizon.record" {
+                if down {
+                    self.toggle_recording();
+                }
+                return;
+            }
             if mapping == "key.sneak" || mapping == "key.sprint" {
                 let slot = usize::from(mapping == "key.sprint");
                 let key = [KeyCode::ShiftLeft, KeyCode::ControlLeft][slot];
@@ -727,6 +733,7 @@ impl Game<'_> {
             }
             match menu_act {
                 InGameMenuAction::Close => {}
+                InGameMenuAction::ToggleRecording => self.toggle_recording(),
                 InGameMenuAction::OpenControlEditor => {
                     self.pad.touch.open_editor();
                     self.android_sync_pointer();
@@ -1276,6 +1283,7 @@ impl Game<'_> {
             }
             self.system_message(horizon_client::text::Text::literal(notice.text));
         }
+        self.tick_recording();
         for result in crate::gallery::poll() {
             self.system_message(horizon_client::text::Text::literal(
                 result.unwrap_or_else(|e| format!("File export failed: {e}")),

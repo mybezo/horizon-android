@@ -22,6 +22,8 @@ pub struct PresetDialogState {
 pub struct TouchUi {
     pub expanded: bool,
     pub floating_menu: bool,
+    /// A video recording runs (the hub's Record button shows Stop).
+    pub recording: bool,
     pub floating_drag: Option<(u64, [f32; 2], bool)>,
     pub hub_tab: u8,
     pub hub_scroll: f32,
@@ -78,6 +80,7 @@ impl Default for TouchUi {
         Self {
             expanded: false,
             floating_menu: false,
+            recording: false,
             floating_drag: None,
             hub_tab: 0,
             hub_scroll: 0.0,
@@ -122,6 +125,8 @@ impl Default for TouchUi {
 #[derive(Clone, Debug, PartialEq)]
 pub enum InGameMenuAction {
     Close,
+    /// The hub's Record button: start or stop a video recording.
+    ToggleRecording,
     OpenControlEditor,
     SetControlStyle(crate::touch::ControlStyle),
     SelectPreset(String),
@@ -1136,7 +1141,13 @@ const MOUSE_AND_ACTION_ITEMS: &[(&str, &str)] = &[
     ("Action: Debug Info (F3)", "action:key.debug.overlay"),
     ("Action: Perspective (F5)", "action:key.togglePerspective"),
     ("Action: Advancements (L)", "action:key.advancements"),
+    ("Action: Record Video", "action:horizon.record"),
 ];
+
+/// The hub's Record / Stop button, left of Done.
+fn hub_record_rect(dx: f32, dy: f32, dw: f32) -> [f32; 4] {
+    [dx + dw - 162.0, dy + 10.0, 80.0, 28.0]
+}
 
 fn draw_input_picker_modal(
     ui: &mut crate::ui_theme::Ui<'_>,
@@ -2220,6 +2231,12 @@ impl TouchUi {
 
         // 3. Main Horizon Control Hub Dialog
         if phase == TouchPhase::Started {
+            if inside(hub_record_rect(dx, dy, dw)) {
+                // The hub closes so the recording starts on the game itself.
+                self.floating_menu = false;
+                self.hub_scroll_drag = None;
+                return Some(InGameMenuAction::ToggleRecording);
+            }
             if !inside([dx, dy, dw, dh]) || inside([dx + dw - 76.0, dy + 10.0, 64.0, 30.0]) {
                 self.floating_menu = false;
                 self.resolution_scale_dragging = false;
@@ -2755,7 +2772,7 @@ impl TouchUi {
             "GoyControl HUD"
         };
         let badge_w = 104.0;
-        let badge_r = [dx + dw - 188.0, dy + 11.0, badge_w, 26.0];
+        let badge_r = [dx + dw - 270.0, dy + 11.0, badge_w, 26.0];
         if badge_r[0] > dx + 220.0 {
             ui.rounded(
                 badge_r[0], badge_r[1], badge_r[2], badge_r[3], 8.0, card_sel,
@@ -2763,6 +2780,33 @@ impl TouchUi {
             ui.border(badge_r[0], badge_r[1], badge_r[2], badge_r[3], 8.0, accent);
             ui.centered_fit(Face::SemiBold, 9.5, badge_r, accent_hi, mode_badge_txt);
         }
+
+        // Record / Stop, left of Done: the video leaves the touch controls out.
+        let rec_r = hub_record_rect(dx, dy, dw);
+        ui.rounded(rec_r[0], rec_r[1], rec_r[2], rec_r[3], 9.0, card_bg);
+        ui.border(
+            rec_r[0],
+            rec_r[1],
+            rec_r[2],
+            rec_r[3],
+            9.0,
+            if self.recording { danger_c } else { border_c },
+        );
+        ui.rounded(
+            rec_r[0] + 9.0,
+            rec_r[1] + 10.0,
+            8.0,
+            8.0,
+            if self.recording { 1.5 } else { 4.0 },
+            rgba(235, 50, 50, 255),
+        );
+        ui.centered_fit(
+            Face::SemiBold,
+            11.0,
+            [rec_r[0] + 18.0, rec_r[1], rec_r[2] - 20.0, rec_r[3]],
+            text_c,
+            if self.recording { "Stop" } else { "Record" },
+        );
 
         // "Done" Button in top-right
         let done_r = [dx + dw - 76.0, dy + 10.0, 62.0, 28.0];

@@ -811,6 +811,7 @@ fn build_stream<T: cpal::SizedSample + cpal::FromSample<f32>>(
             } else {
                 scratch.fill(0.0);
             }
+            capture::offer(&scratch, channels, rate);
             for (out, s) in data.iter_mut().zip(&scratch) {
                 *out = T::from_sample(*s);
             }
@@ -1900,5 +1901,53 @@ mod tests {
         // The same cards list the same devices; a card added or removed does not.
         assert!(!cards_changed(Some("0 [PCH ]"), Some("0 [PCH ]")));
         assert!(cards_changed(Some("0 [PCH ]"), Some("0 [PCH ]\n 1 [USB ]")));
+    }
+}
+
+/// A copy of what the mixer plays, for a video recording's soundtrack.
+pub mod capture {
+    use std::sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{Receiver, SyncSender, sync_channel},
+    };
+    /// Interleaved `f32` samples as the output played them.
+    pub struct Chunk {
+        pub samples: Vec<f32>,
+        pub channels: usize,
+        pub rate: u32,
+    }
+    static ON: AtomicBool = AtomicBool::new(false);
+    static SINK: Mutex<Option<SyncSender<Chunk>>> = Mutex::new(None);
+    /// Starts copying the mixed output; a chunk the reader is too slow for is lost.
+    pub fn start() -> Receiver<Chunk> {
+        let (tx, rx) = sync_channel(256);
+        if let Ok(mut sink) = SINK.lock() {
+            *sink = Some(tx);
+        }
+        ON.store(true, Ordering::Release);
+        rx
+    }
+    pub fn stop() {
+        ON.store(false, Ordering::Release);
+        if let Ok(mut sink) = SINK.lock() {
+            *sink = None;
+        }
+    }
+    /// From the output's callback: never waits for the reader.
+    #[cfg_attr(not(feature = "audio"), allow(dead_code))]
+    pub(super) fn offer(samples: &[f32], channels: usize, rate: u32) {
+        if !ON.load(Ordering::Acquire) {
+            return;
+        }
+        if let Ok(sink) = SINK.try_lock()
+            && let Some(sink) = sink.as_ref()
+        {
+            let _ = sink.try_send(Chunk {
+                samples: samples.to_vec(),
+                channels,
+                rate,
+            });
+        }
     }
 }

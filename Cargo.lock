@@ -1636,6 +1636,8 @@ dependencies = [
  "log",
  "miniz_oxide 0.8.9",
  "naga",
+ "ndk",
+ "ndk-sys",
  "png",
  "pollster",
  "regex",

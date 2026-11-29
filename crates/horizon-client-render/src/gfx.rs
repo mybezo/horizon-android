@@ -247,6 +247,8 @@ mod pack_weather;
 mod page_runs;
 pub mod panorama;
 mod readback;
+mod recorder;
+pub use recorder::{RecordedFrame, recording_size};
 mod resident;
 mod stars;
 mod sunrise_fan;
@@ -950,6 +952,8 @@ pub struct Renderer {
     started: Instant,
     /// The next frame to write to a PNG path (control socket, F2, world icon).
     pub screenshot: Option<ScreenshotRequest>,
+    /// A video recording's frame grabber (`start_recording`).
+    recorder: Option<recorder::Recorder>,
     /// Outcome of the last screenshot: frame size, or the error.
     pub screenshot_result: Option<std::result::Result<[u32; 2], String>>,
     /// Screenshot Quality (Horizon setting): a `scaled` screenshot's frame is this many
@@ -3928,6 +3932,7 @@ impl Renderer {
             uploaded_bytes: 0,
             started: Instant::now(),
             screenshot: None,
+            recorder: None,
             screenshot_result: None,
             screenshot_quality: 1,
             screenshot_halvings: 0,
@@ -5319,6 +5324,59 @@ impl Renderer {
             None => "HDR: not offered by this display".into(),
         }
     }
+    /// Starts recording the frames, as drawn before `HudBatch::record_at`, at
+    /// `fps` and `height` rows (`recording_size`), into `sink`.
+    pub fn start_recording(
+        &mut self,
+        sink: std::sync::mpsc::SyncSender<RecordedFrame>,
+        height: u32,
+        fps: u32,
+    ) {
+        self.recorder = Some(recorder::Recorder::new(&self.device, sink, height, fps));
+    }
+    /// Stops recording, handing over the frames already read back first; the
+    /// frames dropped on the way (the encoder or the GPU behind).
+    pub fn stop_recording(&mut self) -> u64 {
+        let Some(mut recorder) = self.recorder.take() else {
+            return 0;
+        };
+        let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
+        recorder.collect(&self.device);
+        recorder.dropped
+    }
+    pub fn recording(&self) -> bool {
+        self.recorder.is_some()
+    }
+    /// Draws `range` of the HUD, and records the frame where `record` asks
+    /// (`HudBatch::record_at`, or after the range when it has none).
+    #[allow(clippy::too_many_arguments)]
+    fn draw_hud_recorded(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        view: &wgpu::TextureView,
+        target: &wgpu::Texture,
+        hud: &HudBatch,
+        range: std::ops::Range<u32>,
+        record: Option<Instant>,
+    ) {
+        let size = [self.config.width, self.config.height];
+        let Some(now) = record else {
+            self.hud
+                .draw_range(encoder, view, &self.depth, hud, size, range);
+            return;
+        };
+        let cut = hud
+            .record_at
+            .unwrap_or(range.end)
+            .clamp(range.start, range.end);
+        self.hud
+            .draw_range(encoder, view, &self.depth, hud, size, range.start..cut);
+        if let Some(recorder) = &mut self.recorder {
+            recorder.capture(&self.device, encoder, target, now);
+        }
+        self.hud
+            .draw_range(encoder, view, &self.depth, hud, size, cut..range.end);
+    }
     /// HDR output (Horizon setting): HDR10 or scRGB at `paper_white` nits, the world's
     /// highlights expanded up to `peak` nits. Off where the surface can't present it.
     pub fn set_hdr(
@@ -5975,6 +6033,14 @@ impl Renderer {
             return Ok(false);
         }
         let started = Instant::now();
+        if let Some(recorder) = &mut self.recorder {
+            recorder.collect(&self.device);
+        }
+        let record = self
+            .recorder
+            .as_ref()
+            .is_some_and(|r| r.due(started))
+            .then_some(started);
         if self.first_frame == FirstFrame::Acquire {
             // Once: a minimized window acquires nothing for a while.
             startup_step(format_args!("acquiring the first frame"));
@@ -6067,7 +6133,7 @@ impl Renderer {
                 .target(
                     &self.device,
                     &f.texture,
-                    self.screenshot.is_some() && !scaled_presentation,
+                    (self.screenshot.is_some() || record.is_some()) && !scaled_presentation,
                 )
                 .unwrap_or_else(|| f.texture.clone()),
             (None, _) => self.offscreen.clone().ok_or("no offscreen target")?,
@@ -6123,13 +6189,13 @@ impl Renderer {
                 let _ = blur.blit_cached(&self.queue, &mut encoder, &view_target);
             }
             let blur_at = frame.hud.blur_at;
-            self.hud.draw_range(
+            self.draw_hud_recorded(
                 &mut encoder,
                 &view_target,
-                &self.depth,
+                &target_texture,
                 frame.hud,
-                [self.config.width, self.config.height],
                 blur_at..frame.hud.vertices.len() as u32,
+                record,
             );
             self.uploads.finish(&encoder);
             if has_section_copies {
@@ -6162,6 +6228,9 @@ impl Renderer {
             }
             let commands = crate::spans::time("encode", || encoder.finish());
             let submission = crate::spans::time("submit", || self.queue.submit([commands]));
+            if let Some(recorder) = &mut self.recorder {
+                recorder.submitted();
+            }
             let present = Instant::now();
             if let Some(surface_frame) = surface_frame {
                 if self.config.present_mode == wgpu::PresentMode::Fifo {
@@ -8746,13 +8815,13 @@ impl Renderer {
                     radius,
                 );
         }
-        self.hud.draw_range(
+        self.draw_hud_recorded(
             &mut encoder,
             &view_target,
-            &self.depth,
+            &target_texture,
             frame.hud,
-            [self.config.width, self.config.height],
             blur_at..frame.hud.vertices.len() as u32,
+            record,
         );
         if culling && let Some(cull) = &mut self.cull {
             cull.end(&self.device, &mut encoder);
@@ -8824,6 +8893,9 @@ impl Renderer {
             self.first_frame = FirstFrame::Drawn;
         }
         let submission = crate::spans::time("submit", || self.queue.submit([commands]));
+        if let Some(recorder) = &mut self.recorder {
+            recorder.submitted();
+        }
         #[cfg(target_os = "android")]
         // Reused devices start with FirstFrame::Drawn too; their new renderer
         // still has a startup marker that must complete after its first submit.
