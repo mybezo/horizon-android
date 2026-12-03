@@ -2,7 +2,7 @@
 //! players' voices mixed into the output at their place, and the
 //! microphone, read at `voice::RATE` in mono.
 use super::{distance_gain, stereo_gains};
-use horizon_protocol::voice::{RANGE, RATE};
+use horizon_protocol::voice::RATE;
 use std::collections::{HashMap, VecDeque};
 
 /// Samples a voice waits for before it starts (60 ms), so a late packet
@@ -20,6 +20,8 @@ struct Stream {
     /// Between `queue[0]` and `queue[1]`.
     fraction: f64,
     at: [f64; 3],
+    /// Where it fades out, in blocks.
+    range: f32,
     playing: bool,
 }
 /// Every voice heard, by the speaker's entity id.
@@ -30,14 +32,16 @@ pub(super) struct Voices {
     pub(super) gain: f32,
 }
 impl Voices {
-    pub(super) fn push(&mut self, speaker: i32, at: [f64; 3], samples: &[f32]) {
+    pub(super) fn push(&mut self, speaker: i32, at: [f64; 3], samples: &[f32], range: f32) {
         let stream = self.streams.entry(speaker).or_insert_with(|| Stream {
             queue: VecDeque::new(),
             fraction: 0.0,
             at,
+            range,
             playing: false,
         });
         stream.at = at;
+        stream.range = range;
         stream.queue.extend(samples.iter().copied());
         if stream.queue.len() > MAX_QUEUE {
             let drop = stream.queue.len() - TRIM_TO;
@@ -86,7 +90,9 @@ impl Voices {
                 s.at[2] - listener[2],
             ];
             let distance = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() as f32;
-            let g = gain * distance_gain(Some(RANGE), distance);
+            // An unbounded range (a group's voice) is never attenuated.
+            let linear = s.range.is_finite().then_some(s.range);
+            let g = gain * distance_gain(linear, distance);
             let [l, r] = stereo_gains(dot(d, right), dot(d, up), dot(d, forward));
             for frame in data.chunks_mut(channels) {
                 if s.queue.len() < 2 {
@@ -253,6 +259,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use horizon_protocol::voice::RANGE;
 
     #[test]
     fn resampling_keeps_the_duration_and_a_low_tone() {
@@ -281,11 +288,11 @@ mod tests {
         };
         let basis = ([0.0, 0.0, 1.0], [0.0, 1.0, 0.0], [-1.0, 0.0, 0.0]);
         let mut out = vec![0.0; 64];
-        v.push(1, [-3.0, 0.0, 4.0], &[0.5; PREFILL - 1]);
+        v.push(1, [-3.0, 0.0, 4.0], &[0.5; PREFILL - 1], RANGE);
         v.mix(&mut out, 2, RATE, [0.0; 3], basis);
         assert!(out.iter().all(|&s| s == 0.0));
         assert!(v.speaking().is_empty());
-        v.push(1, [-3.0, 0.0, 4.0], &[0.5; 8]);
+        v.push(1, [-3.0, 0.0, 4.0], &[0.5; 8], RANGE);
         assert_eq!(v.speaking(), [1]);
         v.mix(&mut out, 2, RATE, [0.0; 3], basis);
         // Ahead and to the right (right = -X here): louder on the right.
@@ -303,6 +310,7 @@ mod tests {
             2,
             [0.0, 0.0, f64::from(RANGE) + 1.0],
             &[0.5; MAX_QUEUE + 10],
+            RANGE,
         );
         assert_eq!(v.streams[&2].queue.len(), TRIM_TO);
         let mut out = vec![0.0; 64];

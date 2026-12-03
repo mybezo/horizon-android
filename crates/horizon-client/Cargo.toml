@@ -18,6 +18,9 @@ horizon-items = { path = "../horizon-items" }
 horizon-core = { path = "../horizon-core" }
 # The server thread ahead of the workers (MinecraftServer.spin's Thread.setPriority).
 horizon-threads = { path = "../horizon-threads" }
+# Simple Voice Chat servers (voice_svc.rs): its UDP packets are AES-128-GCM, its sound Opus.
+aes-gcm = { version = "0.10", default-features = false, features = ["aes", "alloc"] }
+opus-pure = "0.2.6"
 horizon-hdr = { path = "../horizon-hdr" }
 horizon-world = { path = "../horizon-world" }
 horizon-protocol = { path = "../horizon-protocol" }

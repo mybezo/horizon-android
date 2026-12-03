@@ -1242,10 +1242,10 @@ impl Audio {
         self.engine.tick(paused, ctx, &mut self.backend);
     }
     /// Voice chat: a nearby player's voice (mono at `horizon_protocol::voice::RATE`), heard
-    /// from `at`.
-    pub fn voice_push(&mut self, speaker: i32, at: [f64; 3], samples: &[f32]) {
+    /// from `at` and fading out at `range` blocks.
+    pub fn voice_push(&mut self, speaker: i32, at: [f64; 3], samples: &[f32], range: f32) {
         if let Ok(mut m) = self.backend.mixer.lock() {
-            m.voices.push(speaker, at, samples);
+            m.voices.push(speaker, at, samples, range);
         }
     }
     /// Voice chat's volume (the master volume included).

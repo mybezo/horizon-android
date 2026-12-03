@@ -147,13 +147,44 @@ and the container screen tests are unchanged).
   engine on random chests.
 
 ### Voice chat (`voiceChat`, default off; `voiceActivation`, `voiceKey` V, `voiceVolume`, `micVolume`)
-Proximity voice chat between Horizon players, built into the game (no mod to
-install; it plays the role of the voice chat mods of Java Edition, but it does
-not speak their protocol, so it only works between Horizon clients on a
-Horizon server).
-- Where: Horizon servers (`horizon-server`, `--dedicated`), LAN worlds, Play
-  with Friends and single player opened to LAN, on desktop and Android. A
-  vanilla or Paper server never announces it, so nothing is sent there.
+Proximity voice chat, built into the game (no mod to install), on desktop and
+Android. It works on two kinds of servers:
+- Horizon servers (`horizon-server`, `--dedicated`), LAN worlds, Play with
+  Friends and single player opened to LAN: Horizon's own `horizon:voice`,
+  described below.
+- Any other server (Paper, Fabric, NeoForge...) that runs the Simple Voice Chat
+  plugin or mod: Horizon speaks that mod's protocol
+  (`horizon_client::voice_svc`, compatibility version 21), so Horizon players
+  and Java players with the mod hear each other. Groups, whispering and the
+  mod's other screens are not there: you talk and hear in proximity, and
+  hear the groups you are put in by the server. Written from how the
+  protocol behaves on the wire, not from the mod's code; tested against a
+  stand-in server, not yet against a real one.
+
+On a server with neither, the client sends Simple Voice Chat's request once
+(`minecraft:register` and `voicechat:request_secret`), which a server without
+the mod ignores, and nothing else.
+
+#### Simple Voice Chat servers
+- Join: `minecraft:register` for the mod's channels, then
+  `voicechat:request_secret` (version 21). The server answers
+  `voicechat:secret`: a 16-byte AES key, a connection id, the UDP port (default
+  24454) and an optional `voice_host` that names another host or port; with
+  none, the voice server is at the host the game connected to (after the SRV
+  lookup). `voicechat:client_state` says whether voice chat is on.
+- UDP: each datagram to the server is `0xFF`, the connection id, then the
+  packet sealed with AES-128-GCM (a random 12-byte IV, ciphertext, 16-byte tag)
+  with its length. The client authenticates, proves its address with the
+  server's nonce (both retried each second), answers keep-alives and pings,
+  and starts over after ten missed keep-alives.
+- Sound: Opus (the pure-Rust `opus-pure`), 20 ms mono frames, encoded at
+  16 kHz (the other clients decode at 48 kHz, as Opus allows), one
+  `MicPacket` a frame and an empty one when talking stops. Voices are placed at
+  the speaker's eyes (their entity in this level; at the listener when it isn't
+  loaded), or at the place a location sound names, fading out at the distance
+  the server sent; a group's voice is not placed.
+
+#### Horizon servers
 - How it travels: `horizon:voice` custom payloads on the game's own connection
   (`horizon_protocol::voice`), so no extra port. The server announces it in the
   configuration phase; a client that has voice chat on says so, and the server
@@ -164,6 +195,8 @@ Horizon server).
   nothing while silent). Voices play at the speaker's position with the game's
   stereo panning, fading linearly to silence at 48 blocks, after a 60 ms jitter
   buffer.
+
+#### On both
 - Talking: push to talk (hold `voiceKey`, default V, while playing; not while a
   screen such as chat is open) or voice activation (sends while the microphone
   is louder than a fixed level, plus 400 ms). On touch screens, add a custom
@@ -175,6 +208,7 @@ Horizon server).
   own microphone prompt. A microphone that can't open is said once in the chat;
   other players are still heard.
 
+## Shared rules
 
 - All extras are hidden with F1 and drawn in the HUD layer: under screens, over
   the world, like vanilla's HUD. Extras in the top left corner give way to the

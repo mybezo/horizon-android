@@ -6,12 +6,18 @@
 //! client half (`tick_voice`) reads the microphone while the talk key is held
 //! (or, with voice activation, while it hears a voice), sends it, and plays
 //! the voices the server relays at their speakers' places.
+//!
+//! On other servers (Paper, Fabric...) running the Simple Voice Chat plugin
+//! or mod, the same microphone and playback talk its protocol instead
+//! (`horizon_client::voice_svc`), so Horizon players and Java players with
+//! that mod hear each other.
 use super::{Game, Screen, lan::LanHost};
 use horizon_client::{
     audio::Mic,
     extras::Corner,
     extras_hud::{self, Corners},
     hud::HudBatch,
+    voice_svc as svc,
 };
 use horizon_protocol::{
     packets::{
@@ -133,8 +139,15 @@ pub(crate) struct VoiceClient {
     /// The touch controls' Talk button is held.
     pub(super) touch_held: bool,
     /// Android asked for the microphone permission.
-    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
     asked: bool,
+    /// Simple Voice Chat: the secret was asked for, the server's answer, the
+    /// connection, and whether the player was told it failed.
+    svc_asked: bool,
+    svc_secret: Option<svc::Secret>,
+    svc: Option<svc::Client>,
+    svc_told: bool,
+    /// Speakers' names by the id they are heard under, where the level has no entity.
+    pub(super) names: HashMap<i32, String>,
 }
 
 impl Game<'_> {
@@ -154,7 +167,7 @@ impl Game<'_> {
         };
         for block in frames.chunks(FRAME_BYTES) {
             if let Some(samples) = voice::decode_frame(block) {
-                self.audio.voice_push(speaker, at, &samples);
+                self.audio.voice_push(speaker, at, &samples, voice::RANGE);
             }
         }
     }
@@ -171,15 +184,26 @@ impl Game<'_> {
     }
 
     /// Each client tick: tells the server whether this player takes part,
-    /// then sends what the microphone heard while talking.
+    /// then sends what the microphone heard while talking. A Horizon server
+    /// takes `horizon:voice`; any other server is asked for Simple Voice
+    /// Chat's secret, and talked to over its UDP connection once it answers.
     pub(super) fn tick_voice(&mut self) {
-        if !self.remote.as_ref().is_some_and(|r| r.joined && r.voice) {
+        let Some((horizon, endpoint)) = self
+            .remote
+            .as_ref()
+            .filter(|r| r.joined)
+            .map(|r| (r.voice, r.endpoint.clone()))
+        else {
             return;
-        }
+        };
         let enabled = self.settings.extras.voice_chat;
-        if self.voice.sent != Some(enabled) {
-            self.voice.sent = Some(enabled);
-            self.send_voice(&Serverbound::State { enabled });
+        if horizon {
+            if self.voice.sent != Some(enabled) {
+                self.voice.sent = Some(enabled);
+                self.send_voice(&Serverbound::State { enabled });
+            }
+        } else {
+            self.tick_svc(enabled, endpoint);
         }
         if !enabled {
             if self.voice.mic.is_some() || self.voice.talking {
@@ -191,6 +215,10 @@ impl Game<'_> {
         }
         self.audio
             .voice_gain(f32::from(self.settings.extras.voice_volume) / 100.0 * self.audio.master);
+        // Nobody to talk to yet (a server without voice chat, or still connecting).
+        if !horizon && self.voice.svc.is_none() {
+            return;
+        }
         if !self.voice_mic_ready() {
             return;
         }
@@ -224,12 +252,19 @@ impl Game<'_> {
             } else {
                 held
             };
+            if self.voice.talking && !talking {
+                if let Some(svc) = &self.voice.svc {
+                    svc.stop();
+                }
+            }
             self.voice.talking = talking;
-            if talking {
-                frames.extend(voice::encode_frame(&frame, &mut self.voice.adpcm));
-            } else {
+            if !talking {
                 // A new talk starts its step size afresh.
                 self.voice.adpcm = 0;
+            } else if horizon {
+                frames.extend(voice::encode_frame(&frame, &mut self.voice.adpcm));
+            } else if let Some(svc) = &self.voice.svc {
+                svc.talk(frame);
             }
         }
         for batch in frames.chunks(FRAME_BYTES * MAX_FRAMES) {
@@ -240,6 +275,110 @@ impl Game<'_> {
             };
             self.send_voice(&message);
         }
+    }
+
+    /// Simple Voice Chat: asks for the secret once, connects once it came,
+    /// says whether voice chat is on, and plays what the connection heard.
+    fn tick_svc(&mut self, enabled: bool, endpoint: Option<(String, u16)>) {
+        if enabled && !self.voice.svc_asked {
+            self.voice.svc_asked = true;
+            self.send_payload("minecraft:register", svc::register());
+            self.send_payload(svc::REQUEST_SECRET, svc::request_secret());
+        }
+        if self.voice.sent != Some(enabled) && self.voice.svc_secret.is_some() {
+            self.voice.sent = Some(enabled);
+            self.send_payload(svc::CLIENT_STATE, svc::client_state(false, !enabled));
+        }
+        if !enabled {
+            self.voice.svc = None;
+            return;
+        }
+        if self.voice.svc.is_none()
+            && let Some(secret) = self.voice.svc_secret.clone()
+        {
+            let game_host = endpoint
+                .map(|(host, _)| host)
+                .or_else(|| {
+                    let address = &self.remote.as_ref()?.session.address;
+                    Some(
+                        address
+                            .rsplit_once(':')
+                            .map_or(address.as_str(), |(h, _)| h)
+                            .to_owned(),
+                    )
+                })
+                .unwrap_or_default();
+            let (host, port) = svc::endpoint(&secret.host, &game_host, secret.port);
+            log::info!("Horizon: voice chat connecting to {host}:{port}");
+            self.voice.svc = Some(svc::Client::start(secret, host, port));
+        }
+        let Some(client) = self.voice.svc.as_mut() else {
+            return;
+        };
+        let failed = client.status() == svc::Status::Failed;
+        let heard = client.heard();
+        if failed && !self.voice.svc_told {
+            self.voice.svc_told = true;
+            self.system_message(horizon_client::text::Text::literal(
+                "Voice chat: the server's voice chat could not be reached.",
+            ));
+        }
+        for heard in heard {
+            let (sender, at, samples, range) = match heard {
+                svc::Heard::Player {
+                    sender,
+                    samples,
+                    distance,
+                } => (sender, None, samples, distance),
+                svc::Heard::Location {
+                    sender,
+                    at,
+                    samples,
+                    distance,
+                } => (sender, Some(at), samples, distance),
+                svc::Heard::Group { sender, samples } => {
+                    (sender, Some(self.audio.listener), samples, f32::INFINITY)
+                }
+            };
+            let id = self.svc_speaker(sender);
+            let at = at
+                .or_else(|| {
+                    let [x, y, z] = self.remote_entity_position(id)?;
+                    Some([x, y + 1.62, z])
+                })
+                .unwrap_or(self.audio.listener);
+            self.audio.voice_push(id, at, &samples, range);
+        }
+    }
+
+    /// The id a Simple Voice Chat speaker is heard under: their entity's when
+    /// it is in this level, else one made from their UUID; their name kept.
+    fn svc_speaker(&mut self, uuid: u128) -> i32 {
+        let Some(r) = self.remote.as_ref() else {
+            return 0;
+        };
+        let id = r
+            .level_player_id(uuid)
+            .unwrap_or(i32::MIN | (uuid as i32 & 0x3fff_ffff));
+        if let Some(name) = r.player_name(uuid) {
+            self.voice.names.insert(id, name);
+        }
+        id
+    }
+
+    /// `voicechat:secret` from the server.
+    pub(super) fn remote_svc_secret(&mut self, data: &[u8]) {
+        match svc::Secret::decode(data) {
+            Ok(secret) => self.voice.svc_secret = Some(secret),
+            Err(e) => log::warn!("Horizon: a bad voice chat secret: {e}"),
+        }
+    }
+
+    fn send_payload(&self, channel: &str, data: Vec<u8>) {
+        self.send(S::CustomPayload(CustomPayload {
+            channel: channel.into(),
+            data,
+        }));
     }
 
     fn send_voice(&self, message: &Serverbound) {
@@ -302,7 +441,7 @@ impl Game<'_> {
     /// Who talks: this player while sending, and the players heard.
     pub(super) fn draw_voice(&self, batch: &mut HudBatch, corners: &mut Corners) {
         if !self.settings.extras.voice_chat
-            || !self.remote.as_ref().is_some_and(|r| r.voice)
+            || !(self.remote.as_ref().is_some_and(|r| r.voice) || self.voice.svc.is_some())
             || self.debug
         {
             return;

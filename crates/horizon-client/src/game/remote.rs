@@ -433,6 +433,8 @@ pub(super) struct Remote {
     pub mod_net: bool,
     /// The server announced it relays voice chat.
     pub voice: bool,
+    /// The host and port the connection reached (after any SRV lookup).
+    pub endpoint: Option<(String, u16)>,
     pub(super) builtin: Arc<Builtin>,
     lang: Arc<Language>,
     pub(super) registries: Arc<Dynamic>,
@@ -694,7 +696,7 @@ impl Game<'_> {
         }
     }
     /// Position of an entity `ClientboundSoundEntityPacket` names.
-    fn remote_entity_position(&self, id: i32) -> Option<[f64; 3]> {
+    pub(super) fn remote_entity_position(&self, id: i32) -> Option<[f64; 3]> {
         let r = self.remote.as_ref()?;
         let player = self
             .player
@@ -949,6 +951,7 @@ impl Game<'_> {
             quiet_commands: false,
             mod_net: false,
             voice: false,
+            endpoint: None,
             builtin: Arc::new(builtin),
             status: lang
                 .get("connect.connecting")
@@ -1815,6 +1818,11 @@ impl Game<'_> {
                 Event::Voice => {
                     if let Some(remote) = &mut self.remote {
                         remote.voice = true;
+                    }
+                }
+                Event::Endpoint { host, port } => {
+                    if let Some(remote) = &mut self.remote {
+                        remote.endpoint = Some((host, port));
                     }
                 }
                 Event::Reconfiguring => {
@@ -2920,6 +2928,10 @@ impl Game<'_> {
             // A nearby player's voice.
             C::CustomPayload(p) if p.channel == horizon_protocol::voice::CHANNEL => {
                 self.remote_voice(&p.data);
+            }
+            // Simple Voice Chat's answer (game/voice.rs).
+            C::CustomPayload(p) if p.channel == horizon_client::voice_svc::SECRET => {
+                self.remote_svc_secret(&p.data);
             }
             // PingDebugMonitor.onPongReceived.
             C::PongResponse(p) => {
@@ -5479,6 +5491,7 @@ impl Game<'_> {
             .map(|id| {
                 names
                     .and_then(|n| n.get(&id).cloned())
+                    .or_else(|| self.voice.names.get(&id).cloned())
                     .unwrap_or_else(|| format!("Player {id}"))
             })
             .collect()
@@ -9688,6 +9701,17 @@ impl horizon_client::interaction_input::InteractionWorld for RemoteInputWorld<'_
 }
 
 impl Remote {
+    /// The entity id of the player `uuid` in this level, if it has them.
+    pub(super) fn level_player_id(&self, uuid: u128) -> Option<i32> {
+        self.level_players
+            .iter()
+            .find(|(_, u)| **u == uuid)
+            .map(|(id, _)| *id)
+    }
+    /// The name of the player `uuid` from the player list.
+    pub(super) fn player_name(&self, uuid: u128) -> Option<String> {
+        self.players.get(&uuid).cloned()
+    }
     /// `PlayerInfo.getMessageValidator().updateAndValidate(message)` for `message.sender`.
     fn validate_chat(
         &mut self,
