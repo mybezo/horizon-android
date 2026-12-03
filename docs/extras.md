@@ -146,53 +146,6 @@ and the container screen tests are unchanged).
   server accepts it; a unit test replays the planned clicks through the menu
   engine on random chests.
 
-### Voice chat (`voiceChat`, default off; `voiceActivation`, `voiceKey` V, `voiceVolume`, `micVolume`)
-Proximity voice chat, built into the game (no mod to install), on desktop and
-Android, for servers (Paper, Fabric, NeoForge...) that run the Simple Voice
-Chat plugin or mod: Horizon speaks that mod's protocol
-(`horizon_client::voice_svc`, compatibility version 21), so Horizon players and
-Java players with the mod hear each other. Groups, whispering and the mod's
-other screens are not there: you talk and hear in proximity, and hear the
-groups you are put in by the server. Written from how the protocol behaves on
-the wire, not from the mod's code; tested against a stand-in server, not yet
-against a real one.
-
-On a server without the mod, the client sends Simple Voice Chat's request once
-(`minecraft:register` and `voicechat:request_secret`), which such a server
-ignores, and nothing else.
-
-#### Protocol
-- Join: `minecraft:register` for the mod's channels, then
-  `voicechat:request_secret` (version 21). The server answers
-  `voicechat:secret`: a 16-byte AES key, a connection id, the UDP port (default
-  24454) and an optional `voice_host` that names another host or port; with
-  none, the voice server is at the host the game connected to (after the SRV
-  lookup). `voicechat:client_state` says whether voice chat is on.
-- UDP: each datagram to the server is `0xFF`, the connection id, then the
-  packet sealed with AES-128-GCM (a random 12-byte IV, ciphertext, 16-byte tag)
-  with its length. The client authenticates, proves its address with the
-  server's nonce (both retried each second), answers keep-alives and pings,
-  and starts over after ten missed keep-alives.
-- Sound: Opus (the pure-Rust `opus-pure`), 20 ms mono frames, encoded at
-  16 kHz (the other clients decode at 48 kHz, as Opus allows), one
-  `MicPacket` a frame and an empty one when talking stops. Voices are placed at
-  the speaker's eyes (their entity in this level; at the listener when it isn't
-  loaded), or at the place a location sound names, fading out at the distance
-  the server sent, with the game's stereo panning, after a 60 ms jitter
-  buffer; a group's voice is not placed.
-
-#### Talking and hearing
-- Talking: push to talk (hold `voiceKey`, default V, while playing; not while a
-  screen such as chat is open) or voice activation (sends while the microphone
-  is louder than a fixed level, plus 400 ms). On touch screens, add a custom
-  button with the "Talk (voice chat)" action; a toggleable button latches.
-- HUD: "Talking" while sending and the names of the players heard, in the top
-  left corner (hidden with F1 and under F3).
-- Microphone: the system's default input (`cpal`). Android asks for the
-  `RECORD_AUDIO` permission the first time voice chat needs it; macOS shows its
-  own microphone prompt. A microphone that can't open is said once in the chat;
-  other players are still heard.
-
 ## Shared rules
 
 - All extras are hidden with F1 and drawn in the HUD layer: under screens, over

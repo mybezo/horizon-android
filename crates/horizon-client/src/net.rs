@@ -46,12 +46,6 @@ pub enum Event {
     QuietCommands,
     /// The server carries mod messages (`horizon_protocol::mod_net`).
     ModNet,
-    /// The host and port the connection reached, after any SRV lookup (voice chat's
-    /// default address).
-    Endpoint {
-        host: String,
-        port: u16,
-    },
     /// Configuration finished: the play state begins with these registries.
     Joined {
         registries: Arc<Dynamic>,
@@ -567,10 +561,6 @@ fn run(
         };
         let (c, host, port) = connect_tcp(&host, port, address.starts_with(FRIEND), READ_TIMEOUT)
             .map_err(Reason::plain)?;
-        let _ = send.send(Event::Endpoint {
-            host: host.clone(),
-            port,
-        });
         (host, port, c)
     };
     *shared_counters.lock().unwrap() = Some(c.reader.counters.clone());

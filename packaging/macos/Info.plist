@@ -29,8 +29,6 @@
 	<string>11.0</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
-	<key>NSMicrophoneUsageDescription</key>
-	<string>Voice chat sends your voice to nearby players while you talk. It is off until you turn it on in Extras.</string>
 	<key>NSHumanReadableCopyright</key>
 	<string>Horizon is MIT licensed. Not an official Minecraft product; not approved by or associated with Mojang or Microsoft.</string>
 </dict>

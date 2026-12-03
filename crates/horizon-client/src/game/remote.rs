@@ -431,8 +431,6 @@ pub(super) struct Remote {
     pub quiet_commands: bool,
     /// The server announced it carries mod messages.
     pub mod_net: bool,
-    /// The host and port the connection reached (after any SRV lookup).
-    pub endpoint: Option<(String, u16)>,
     pub(super) builtin: Arc<Builtin>,
     lang: Arc<Language>,
     pub(super) registries: Arc<Dynamic>,
@@ -694,7 +692,7 @@ impl Game<'_> {
         }
     }
     /// Position of an entity `ClientboundSoundEntityPacket` names.
-    pub(super) fn remote_entity_position(&self, id: i32) -> Option<[f64; 3]> {
+    fn remote_entity_position(&self, id: i32) -> Option<[f64; 3]> {
         let r = self.remote.as_ref()?;
         let player = self
             .player
@@ -948,7 +946,6 @@ impl Game<'_> {
             brand: "unknown".into(),
             quiet_commands: false,
             mod_net: false,
-            endpoint: None,
             builtin: Arc::new(builtin),
             status: lang
                 .get("connect.connecting")
@@ -1087,7 +1084,6 @@ impl Game<'_> {
         if let Some(mut r) = self.remote.take() {
             r.session.disconnect();
         }
-        self.voice_stop();
         super::lan::forget_sync_data();
         self.gui.atlas.object_skins.clear();
         self.server_packs_disconnect();
@@ -1810,11 +1806,6 @@ impl Game<'_> {
                 Event::ModNet => {
                     if let Some(remote) = &mut self.remote {
                         remote.mod_net = true;
-                    }
-                }
-                Event::Endpoint { host, port } => {
-                    if let Some(remote) = &mut self.remote {
-                        remote.endpoint = Some((host, port));
                     }
                 }
                 Event::Reconfiguring => {
@@ -2916,10 +2907,6 @@ impl Game<'_> {
             // A native mod's server half to its client half.
             C::CustomPayload(p) if p.channel == horizon_protocol::mod_net::CHANNEL => {
                 self.remote_native_net(&p.data);
-            }
-            // Simple Voice Chat's answer (game/voice.rs).
-            C::CustomPayload(p) if p.channel == horizon_client::voice_svc::SECRET => {
-                self.remote_svc_secret(&p.data);
             }
             // PingDebugMonitor.onPongReceived.
             C::PongResponse(p) => {
@@ -5470,24 +5457,8 @@ impl Game<'_> {
     }
 
     /// One client tick while connected (Minecraft.tick with a ClientLevel).
-    /// The names of the players heard in voice chat now.
-    pub(super) fn voice_speaker_names(&self) -> Vec<String> {
-        let names = self.remote.as_ref().map(|r| &r.level_player_names);
-        self.audio
-            .voice_speaking()
-            .into_iter()
-            .map(|id| {
-                names
-                    .and_then(|n| n.get(&id).cloned())
-                    .or_else(|| self.voice.names.get(&id).cloned())
-                    .unwrap_or_else(|| format!("Player {id}"))
-            })
-            .collect()
-    }
-
     pub(super) fn tick_remote(&mut self) -> Result<()> {
         self.tick_remote_level()?;
-        self.tick_voice();
         // Client mods tick on any server, single player's own included.
         self.tick_mods();
         self.native_net.to_server = 0;
@@ -9689,17 +9660,6 @@ impl horizon_client::interaction_input::InteractionWorld for RemoteInputWorld<'_
 }
 
 impl Remote {
-    /// The entity id of the player `uuid` in this level, if it has them.
-    pub(super) fn level_player_id(&self, uuid: u128) -> Option<i32> {
-        self.level_players
-            .iter()
-            .find(|(_, u)| **u == uuid)
-            .map(|(id, _)| *id)
-    }
-    /// The name of the player `uuid` from the player list.
-    pub(super) fn player_name(&self, uuid: u128) -> Option<String> {
-        self.players.get(&uuid).cloned()
-    }
     /// `PlayerInfo.getMessageValidator().updateAndValidate(message)` for `message.sender`.
     fn validate_chat(
         &mut self,

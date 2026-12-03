@@ -8,10 +8,6 @@ use std::{collections::VecDeque, fs, path::Path};
 pub const FILE: &str = "horizon-extras.txt";
 /// The name the options screen uses while the sort key waits for a key.
 pub const SORT_KEY: &str = "horizon.sort";
-/// The name the options screen uses while voice chat's talk key waits for a key.
-pub const VOICE_KEY: &str = "horizon.voice";
-/// Voice chat's volume steps in percent.
-pub const VOICE_VOLUMES: [u16; 7] = [0, 25, 50, 75, 100, 150, 200];
 
 /// The minimap's sizes in GUI pixels, and its zooms in blocks per pixel.
 pub const MINIMAP_SIZES: [(u8, &str); 3] = [(64, "Small"), (96, "Medium"), (128, "Large")];
@@ -118,16 +114,6 @@ pub struct Extras {
     pub agent_control: bool,
     /// "Playing Horizon" on the player's Discord profile (`discord_presence`; on by default).
     pub discord_presence: bool,
-    /// Proximity voice chat on Simple Voice Chat servers (`horizon_client::voice_svc`).
-    pub voice_chat: bool,
-    /// Talk while the key is held, or whenever the microphone hears a voice.
-    pub voice_activation: bool,
-    /// A vanilla key name: hold to talk.
-    pub voice_key: String,
-    /// Other players' voices, in percent (`VOICE_VOLUMES`).
-    pub voice_volume: u16,
-    /// The microphone's loudness, in percent (`VOICE_VOLUMES`).
-    pub mic_volume: u16,
 }
 impl Default for Extras {
     fn default() -> Self {
@@ -161,11 +147,6 @@ impl Default for Extras {
             no_ai: false,
             agent_control: false,
             discord_presence: true,
-            voice_chat: false,
-            voice_activation: false,
-            voice_key: "key.keyboard.v".into(),
-            voice_volume: 100,
-            mic_volume: 100,
         }
     }
 }
@@ -241,19 +222,6 @@ impl Extras {
                 horizon_core::no_ai::KEY => e.no_ai = flag(e.no_ai),
                 "agentControl" => e.agent_control = flag(e.agent_control),
                 "discordPresence" => e.discord_presence = flag(e.discord_presence),
-                "voiceChat" => e.voice_chat = flag(e.voice_chat),
-                "voiceActivation" => e.voice_activation = flag(e.voice_activation),
-                "voiceKey" if value.starts_with("key.") => e.voice_key = value.to_owned(),
-                "voiceVolume" => {
-                    if let Some(&v) = VOICE_VOLUMES.iter().find(|v| v.to_string() == value) {
-                        e.voice_volume = v;
-                    }
-                }
-                "micVolume" => {
-                    if let Some(&v) = VOICE_VOLUMES.iter().find(|v| v.to_string() == value) {
-                        e.mic_volume = v;
-                    }
-                }
                 _ => {}
             }
         }
@@ -261,7 +229,7 @@ impl Extras {
     }
     pub fn serialize(&self) -> String {
         format!(
-            "fullbright:{}\ndynamicLights:{}\nzoom:{}\nzoomKey:{}\nzoomLevel:{}\nzoomSmooth:{}\nzoomSensitivity:{}\nfps:{}\nfpsCorner:{}\nfpsLows:{}\nkeystrokes:{}\nkeystrokesCorner:{}\nkeystrokesCps:{}\nmovedToMods:{}\nminimap:{}\nminimapCorner:{}\nminimapSize:{}\nminimapShape:{}\nminimapZoom:{}\nminimapRotate:{}\nautoReconnect:{}\nownNameTag:{}\nmouseTweaks:{}\nmouseTweaksWheel:{}\nsort:{}\nsortKey:{}\n{}:{}\nagentControl:{}\ndiscordPresence:{}\nvoiceChat:{}\nvoiceActivation:{}\nvoiceKey:{}\nvoiceVolume:{}\nmicVolume:{}\n",
+            "fullbright:{}\ndynamicLights:{}\nzoom:{}\nzoomKey:{}\nzoomLevel:{}\nzoomSmooth:{}\nzoomSensitivity:{}\nfps:{}\nfpsCorner:{}\nfpsLows:{}\nkeystrokes:{}\nkeystrokesCorner:{}\nkeystrokesCps:{}\nmovedToMods:{}\nminimap:{}\nminimapCorner:{}\nminimapSize:{}\nminimapShape:{}\nminimapZoom:{}\nminimapRotate:{}\nautoReconnect:{}\nownNameTag:{}\nmouseTweaks:{}\nmouseTweaksWheel:{}\nsort:{}\nsortKey:{}\n{}:{}\nagentControl:{}\ndiscordPresence:{}\n",
             bool_text(self.fullbright),
             bool_text(self.dynamic_lights),
             bool_text(self.zoom),
@@ -296,11 +264,6 @@ impl Extras {
             bool_text(self.no_ai),
             bool_text(self.agent_control),
             bool_text(self.discord_presence),
-            bool_text(self.voice_chat),
-            bool_text(self.voice_activation),
-            self.voice_key,
-            self.voice_volume,
-            self.mic_volume,
         )
     }
     /// Binds the extra key `name` (`SORT_KEY`); false for
@@ -308,7 +271,6 @@ impl Extras {
     pub fn set_key(&mut self, name: &str, value: String) -> bool {
         match name {
             SORT_KEY => self.sort_key = value,
-            VOICE_KEY => self.voice_key = value,
             _ => return false,
         }
         true
@@ -432,11 +394,6 @@ pub enum Item {
     AgentControl,
     /// On the Horizon Settings page.
     DiscordPresence,
-    VoiceChat,
-    VoiceMode,
-    VoiceKey,
-    VoiceVolume,
-    MicVolume,
 }
 /// The Extras page: headers and items.
 pub fn rows() -> Vec<Result<Item, &'static str>> {
@@ -454,12 +411,6 @@ pub fn rows() -> Vec<Result<Item, &'static str>> {
         Ok(SortKey),
         Err("Multiplayer"),
         Ok(AutoReconnect),
-        Err("Voice chat"),
-        Ok(VoiceChat),
-        Ok(VoiceMode),
-        Ok(VoiceKey),
-        Ok(VoiceVolume),
-        Ok(MicVolume),
     ]
 }
 impl Item {
@@ -476,11 +427,6 @@ impl Item {
             Item::NoAi => "No AI",
             Item::AgentControl => "Agent Control",
             Item::DiscordPresence => "Discord Rich Presence",
-            Item::VoiceChat => "Voice chat",
-            Item::VoiceMode => "Talk",
-            Item::VoiceKey => "Talk key",
-            Item::VoiceVolume => "Voice volume",
-            Item::MicVolume => "Microphone",
         }
     }
     /// The switch this setting belongs to: it does nothing while that is off.
@@ -489,9 +435,8 @@ impl Item {
         Some(match self {
             MouseTweaksWheel => MouseTweaks,
             SortKey => Sort,
-            VoiceMode | VoiceKey | VoiceVolume | MicVolume => VoiceChat,
             Fullbright | DynamicLights | OwnNameTag | MouseTweaks | Sort | AutoReconnect | NoAi
-            | AgentControl | DiscordPresence | VoiceChat => {
+            | AgentControl | DiscordPresence => {
                 return None;
             }
         })
@@ -530,17 +475,6 @@ impl Item {
             Item::AgentControl => {
                 "Your own AI agent can play this game through horizon-ctl or an MCP client, on this computer only."
             }
-            Item::VoiceChat => {
-                "Talk to players nearby on servers with the Simple Voice Chat plugin or mod, with Java players who use it. Uses your microphone."
-            }
-            Item::VoiceMode => {
-                "Push to talk sends your voice while the talk key is held; voice activation whenever you speak."
-            }
-            Item::VoiceKey => {
-                "Hold to talk. Click, then press a key; Escape unbinds it. On touch, add a custom button with the Talk action."
-            }
-            Item::VoiceVolume => "How loud other players' voices play.",
-            Item::MicVolume => "How loud your microphone is sent.",
         }
     }
     /// The frame-time cost the main switch of an extra shows.
@@ -552,7 +486,6 @@ impl Item {
             Item::OwnNameTag | Item::AutoReconnect | Item::MouseTweaks | Item::Sort => {
                 Some(Cost::None)
             }
-            Item::VoiceChat => Some(Cost::Low),
             _ => None,
         }
     }
@@ -569,7 +502,6 @@ impl Item {
             Item::NoAi => e.no_ai,
             Item::AgentControl => e.agent_control,
             Item::DiscordPresence => e.discord_presence,
-            Item::VoiceChat => e.voice_chat,
             _ => return None,
         })
     }
@@ -577,15 +509,6 @@ impl Item {
     pub fn value(self, e: &Extras) -> String {
         match self {
             Item::SortKey => crate::keybinds::display_name(&e.sort_key).plain(),
-            Item::VoiceKey => crate::keybinds::display_name(&e.voice_key).plain(),
-            Item::VoiceMode => if e.voice_activation {
-                "Voice activation"
-            } else {
-                "Push to talk"
-            }
-            .into(),
-            Item::VoiceVolume => format!("{}%", e.voice_volume),
-            Item::MicVolume => format!("{}%", e.mic_volume),
             other => match other.switch(e) {
                 Some(true) => "On".into(),
                 _ => "Off".into(),
@@ -594,7 +517,7 @@ impl Item {
     }
     /// A click (`_back` for the right button: every item left is a switch,
     /// so both flip it). The sort key binds instead.
-    pub fn cycle(self, e: &mut Extras, back: bool) {
+    pub fn cycle(self, e: &mut Extras, _back: bool) {
         match self {
             Item::Fullbright => e.fullbright = !e.fullbright,
             Item::DynamicLights => e.dynamic_lights = !e.dynamic_lights,
@@ -606,28 +529,16 @@ impl Item {
             Item::NoAi => e.no_ai = !e.no_ai,
             Item::AgentControl => e.agent_control = !e.agent_control,
             Item::DiscordPresence => e.discord_presence = !e.discord_presence,
-            Item::VoiceChat => e.voice_chat = !e.voice_chat,
-            Item::VoiceMode => e.voice_activation = !e.voice_activation,
-            Item::VoiceVolume => e.voice_volume = step_volume(e.voice_volume, back),
-            Item::MicVolume => e.mic_volume = step_volume(e.mic_volume, back),
-            Item::SortKey | Item::VoiceKey => {}
+            Item::SortKey => {}
         }
     }
     /// The key name the options screen waits on for a key item.
     pub fn key_name(self) -> Option<&'static str> {
         match self {
             Item::SortKey => Some(SORT_KEY),
-            Item::VoiceKey => Some(VOICE_KEY),
             _ => None,
         }
     }
-}
-
-/// The next (or, `back`, the previous) of `VOICE_VOLUMES`, wrapping around.
-fn step_volume(now: u16, back: bool) -> u16 {
-    let n = VOICE_VOLUMES.len();
-    let i = VOICE_VOLUMES.iter().position(|&v| v == now).unwrap_or(4);
-    VOICE_VOLUMES[if back { (i + n - 1) % n } else { (i + 1) % n }]
 }
 
 #[cfg(test)]
@@ -671,26 +582,6 @@ mod tests {
         e.sort_key = "key.keyboard.r".into();
         e.discord_presence = false;
         assert_eq!(Extras::parse(&e.serialize()), e);
-    }
-
-    #[test]
-    fn voice_chat_is_off_by_default_and_its_settings_round_trip() {
-        let mut e = Extras::default();
-        assert!(!e.voice_chat);
-        assert_eq!(Item::VoiceMode.value(&e), "Push to talk");
-        Item::VoiceChat.cycle(&mut e, false);
-        Item::VoiceMode.cycle(&mut e, false);
-        Item::VoiceVolume.cycle(&mut e, false);
-        Item::MicVolume.cycle(&mut e, true);
-        assert!(e.set_key(VOICE_KEY, "key.keyboard.caps.lock".into()));
-        assert!(e.voice_chat && e.voice_activation);
-        assert_eq!((e.voice_volume, e.mic_volume), (150, 75));
-        assert_eq!(Extras::parse(&e.serialize()), e);
-        // Off the end, the steps wrap.
-        assert_eq!(step_volume(200, false), 0);
-        assert_eq!(step_volume(0, true), 200);
-        // A volume that isn't a step keeps the old one.
-        assert_eq!(Extras::parse("voiceVolume:37").voice_volume, 100);
     }
 
     #[test]
