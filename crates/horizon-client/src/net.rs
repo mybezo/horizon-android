@@ -46,6 +46,8 @@ pub enum Event {
     QuietCommands,
     /// The server carries mod messages (`horizon_protocol::mod_net`).
     ModNet,
+    /// The server relays voice chat (`horizon_protocol::voice`).
+    Voice,
     /// Configuration finished: the play state begins with these registries.
     Joined {
         registries: Arc<Dynamic>,
@@ -915,6 +917,8 @@ fn receive_brand(payload: &cfg::CustomPayload, send: &Sender<Event>) {
         let _ = send.send(Event::QuietCommands);
     } else if payload.channel == horizon_protocol::mod_net::CHANNEL {
         let _ = send.send(Event::ModNet);
+    } else if payload.channel == horizon_protocol::voice::CHANNEL {
+        let _ = send.send(Event::Voice);
     }
 }
 

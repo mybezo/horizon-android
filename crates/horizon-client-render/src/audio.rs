@@ -12,12 +12,14 @@ use crate::sound_events::{Sound, SoundRegistry};
 #[cfg(feature = "audio")]
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use horizon_core::random::{LegacyRandom, RandomSource};
+mod voice;
 use std::{
     collections::HashMap,
     fs,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
+pub use voice::{Mic, Resampler};
 
 /// An OpenAL source's state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,6 +64,8 @@ struct Mixer {
     /// The callback's cameras (position, basis, world), kept to be refilled without allocating.
     cameras: Vec<([f64; 3], Basis, u32)>,
     limiter_peak: f32,
+    /// Other players' voices (voice chat).
+    voices: voice::Voices,
     /// The output device the stream was opened on (`Library.currentDeviceName`).
     #[cfg(feature = "audio")]
     device_name: String,
@@ -577,6 +581,8 @@ fn mix(mixer: &mut Mixer, data: &mut [f32], channels: usize, rate: u32) {
         }),
     );
     let shared = cameras.len() > 1;
+    // Voices are heard by this window's own camera.
+    let own = (cameras[0].0, cameras[0].1);
     let dot = |a: [f64; 3], b: [f64; 3]| (a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) as f32;
     // Gains and pans per source for this buffer.
     let mut voices: Vec<(ChannelId, [f32; 3], f64)> = Vec::new();
@@ -659,6 +665,7 @@ fn mix(mixer: &mut Mixer, data: &mut [f32], channels: usize, rate: u32) {
             c.position += step;
         }
     }
+    mixer.voices.mix(data, channels, rate, own.0, own.1);
     // Limit the whole buffer together, preserving waveform and stereo balance
     // instead of flattening each overloaded sample; release over 200 ms
     // (OpenAL Soft's output limiter, `ALC_OUTPUT_LIMITER_SOFT`, releases
@@ -1233,6 +1240,33 @@ impl Audio {
         }
         self.sync_volumes();
         self.engine.tick(paused, ctx, &mut self.backend);
+    }
+    /// Voice chat: a nearby player's voice (mono at `horizon_protocol::voice::RATE`), heard
+    /// from `at`.
+    pub fn voice_push(&mut self, speaker: i32, at: [f64; 3], samples: &[f32]) {
+        if let Ok(mut m) = self.backend.mixer.lock() {
+            m.voices.push(speaker, at, samples);
+        }
+    }
+    /// Voice chat's volume (the master volume included).
+    pub fn voice_gain(&mut self, gain: f32) {
+        if let Ok(mut m) = self.backend.mixer.lock() {
+            m.voices.gain = gain;
+        }
+    }
+    /// Forgets every voice (leaving a world, voice chat turned off).
+    pub fn voice_clear(&mut self) {
+        if let Ok(mut m) = self.backend.mixer.lock() {
+            m.voices.clear();
+        }
+    }
+    /// The players heard talking now, by entity id.
+    pub fn voice_speaking(&self) -> Vec<i32> {
+        self.backend
+            .mixer
+            .lock()
+            .map(|m| m.voices.speaking())
+            .unwrap_or_default()
     }
     /// `SoundManager.pauseAllExcept(MUSIC, UI)`.
     pub fn pause(&mut self) {

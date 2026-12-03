@@ -243,6 +243,10 @@ impl Game<'_> {
             }
         }
         if let Some(mapping) = name.strip_prefix("action:") {
+            if mapping == "horizon.voice" {
+                self.voice.touch_held = down;
+                return;
+            }
             if mapping == "horizon.record" {
                 if down {
                     self.toggle_recording();

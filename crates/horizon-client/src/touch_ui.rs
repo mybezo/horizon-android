@@ -1157,6 +1157,7 @@ const MOUSE_AND_ACTION_ITEMS: &[(&str, &str)] = &[
     ("Action: Perspective (F5)", "action:key.togglePerspective"),
     ("Action: Advancements (L)", "action:key.advancements"),
     ("Action: Record Video", "action:horizon.record"),
+    ("Action: Talk (voice chat)", "action:horizon.voice"),
 ];
 
 /// The hub's Record / Stop button, left of Done.

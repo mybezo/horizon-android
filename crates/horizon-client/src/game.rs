@@ -318,6 +318,7 @@ mod tweaks;
 mod ui_control;
 mod vault;
 mod villagers;
+mod voice;
 mod wandering_trader;
 mod win;
 mod wind;
@@ -2870,6 +2871,8 @@ struct Game<'a> {
     border_state: horizon_client::border_render::BorderRenderState,
     /// `Hud.tabList`: the player list's header, footer and heart states.
     tab_list: horizon_client::tab_list::TabList,
+    /// Voice chat's microphone and state (game/voice.rs).
+    voice: voice::VoiceClient,
     subtitles: subtitle_hud::SubtitleState,
     adv: advancements::AdvState,
     restore_player_state: bool,
@@ -18952,6 +18955,7 @@ impl<'a> Game<'a> {
             border_renderer: Default::default(),
             border_state: Default::default(),
             tab_list: Default::default(),
+            voice: Default::default(),
             subtitles: Default::default(),
             adv: Default::default(),
             restore_player_state: true,

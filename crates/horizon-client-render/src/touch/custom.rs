@@ -2,6 +2,9 @@
 use super::*;
 use layout::Placement;
 use serde::{Deserialize, Serialize};
+/// Horizon's own button actions, which no key mapping has: start or stop a video
+/// recording, and hold to talk in voice chat.
+pub const HORIZON_ACTIONS: [&str; 2] = ["horizon.record", "horizon.voice"];
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CustomButton {
     pub key: String,
@@ -42,9 +45,10 @@ impl CustomButton {
                     | "mouse.look"
                     | "keyboard.toggle"
             )
-            || token
-                .strip_prefix("action:")
-                .is_some_and(|name| crate::keybinds::MAPPINGS.iter().any(|m| m.0 == name))
+            || token.strip_prefix("action:").is_some_and(|name| {
+                HORIZON_ACTIONS.contains(&name)
+                    || crate::keybinds::MAPPINGS.iter().any(|m| m.0 == name)
+            })
     }
     pub fn is_keyboard_binding(token: &str) -> bool {
         !token.is_empty()
@@ -174,6 +178,8 @@ pub fn friendly_token_name(token: &str) -> String {
                         "key.swapOffhand" => "Swap Hands (F)".into(),
                         "key.advancements" => "Advancements (L)".into(),
                         "key.debug.overlay" => "Debug Info (F3)".into(),
+                        "horizon.record" => "Record".into(),
+                        "horizon.voice" => "Talk".into(),
                         other => other.trim_start_matches("key.").into(),
                     }
                 } else {
@@ -489,6 +495,22 @@ impl TouchControls {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn horizon_actions_stay_on_their_buttons() {
+        for token in ["action:horizon.voice", "action:horizon.record"] {
+            let b = CustomButton::new(token.into(), 0);
+            assert_eq!(b.active_tokens(), [token]);
+        }
+        assert_eq!(
+            CustomButton::new("action:horizon.voice".into(), 0).label(),
+            "Talk"
+        );
+        assert!(
+            CustomButton::new("action:horizon.nothing".into(), 0)
+                .active_tokens()
+                .is_empty()
+        );
+    }
     #[test]
     fn inventory_modifier_and_mouse_hold_independently_and_cancel_cleanly() {
         let mut t = TouchControls::default();

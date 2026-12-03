@@ -146,7 +146,35 @@ and the container screen tests are unchanged).
   server accepts it; a unit test replays the planned clicks through the menu
   engine on random chests.
 
-## Shared rules
+### Voice chat (`voiceChat`, default off; `voiceActivation`, `voiceKey` V, `voiceVolume`, `micVolume`)
+Proximity voice chat between Horizon players, built into the game (no mod to
+install; it plays the role of the voice chat mods of Java Edition, but it does
+not speak their protocol, so it only works between Horizon clients on a
+Horizon server).
+- Where: Horizon servers (`horizon-server`, `--dedicated`), LAN worlds, Play
+  with Friends and single player opened to LAN, on desktop and Android. A
+  vanilla or Paper server never announces it, so nothing is sent there.
+- How it travels: `horizon:voice` custom payloads on the game's own connection
+  (`horizon_protocol::voice`), so no extra port. The server announces it in the
+  configuration phase; a client that has voice chat on says so, and the server
+  relays each voice packet to the players who also have it on, in the same
+  dimension, within 48 blocks of the speaker's eyes. A speaker sends at most 60
+  frames a second; more are dropped by the server.
+- Sound: mono 16 kHz, 20 ms frames, IMA ADPCM (64 kbit/s while talking,
+  nothing while silent). Voices play at the speaker's position with the game's
+  stereo panning, fading linearly to silence at 48 blocks, after a 60 ms jitter
+  buffer.
+- Talking: push to talk (hold `voiceKey`, default V, while playing; not while a
+  screen such as chat is open) or voice activation (sends while the microphone
+  is louder than a fixed level, plus 400 ms). On touch screens, add a custom
+  button with the "Talk (voice chat)" action; a toggleable button latches.
+- HUD: "Talking" while sending and the names of the players heard, in the top
+  left corner (hidden with F1 and under F3).
+- Microphone: the system's default input (`cpal`). Android asks for the
+  `RECORD_AUDIO` permission the first time voice chat needs it; macOS shows its
+  own microphone prompt. A microphone that can't open is said once in the chat;
+  other players are still heard.
+
 
 - All extras are hidden with F1 and drawn in the HUD layer: under screens, over
   the world, like vanilla's HUD. Extras in the top left corner give way to the

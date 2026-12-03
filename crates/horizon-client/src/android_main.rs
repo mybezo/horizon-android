@@ -45,6 +45,8 @@ mod exit_reports;
 mod gallery;
 #[path = "android/recorder.rs"]
 mod recorder;
+#[path = "android/microphone.rs"]
+mod microphone;
 #[path = "android/native_ime.rs"]
 mod native_ime;
 #[path = "android/performance.rs"]
