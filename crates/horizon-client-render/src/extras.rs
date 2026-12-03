@@ -118,7 +118,7 @@ pub struct Extras {
     pub agent_control: bool,
     /// "Playing Horizon" on the player's Discord profile (`discord_presence`; on by default).
     pub discord_presence: bool,
-    /// Proximity voice chat with other Horizon players (`horizon_protocol::voice`).
+    /// Proximity voice chat on Simple Voice Chat servers (`horizon_client::voice_svc`).
     pub voice_chat: bool,
     /// Talk while the key is held, or whenever the microphone hears a voice.
     pub voice_activation: bool,
@@ -531,7 +531,7 @@ impl Item {
                 "Your own AI agent can play this game through horizon-ctl or an MCP client, on this computer only."
             }
             Item::VoiceChat => {
-                "Talk to players nearby: on Horizon servers and LAN worlds, and on servers with the Simple Voice Chat plugin or mod, with Java players who use it. Uses your microphone."
+                "Talk to players nearby on servers with the Simple Voice Chat plugin or mod, with Java players who use it. Uses your microphone."
             }
             Item::VoiceMode => {
                 "Push to talk sends your voice while the talk key is held; voice activation whenever you speak."

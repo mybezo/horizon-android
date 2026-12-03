@@ -46,8 +46,6 @@ pub enum Event {
     QuietCommands,
     /// The server carries mod messages (`horizon_protocol::mod_net`).
     ModNet,
-    /// The server relays voice chat (`horizon_protocol::voice`).
-    Voice,
     /// The host and port the connection reached, after any SRV lookup (voice chat's
     /// default address).
     Endpoint {
@@ -927,8 +925,6 @@ fn receive_brand(payload: &cfg::CustomPayload, send: &Sender<Event>) {
         let _ = send.send(Event::QuietCommands);
     } else if payload.channel == horizon_protocol::mod_net::CHANNEL {
         let _ = send.send(Event::ModNet);
-    } else if payload.channel == horizon_protocol::voice::CHANNEL {
-        let _ = send.send(Event::Voice);
     }
 }
 

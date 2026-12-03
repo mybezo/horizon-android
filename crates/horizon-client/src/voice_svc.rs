@@ -36,8 +36,8 @@ const CHANNELS: [&str; 5] = [
 ];
 /// Samples a second this side works in; Opus frames carry no rate, and the
 /// other clients decode them at their own (48 kHz).
-const RATE: i32 = horizon_protocol::voice::RATE as i32;
-const FRAME: usize = horizon_protocol::voice::FRAME;
+const RATE: i32 = crate::audio::VOICE_RATE as i32;
+const FRAME: usize = crate::audio::VOICE_FRAME;
 /// The Opus payload's limit.
 const MAX_OPUS: usize = 1275;
 /// A datagram's limit.
@@ -383,7 +383,7 @@ fn server_packet(cipher: &Aes128Gcm, datagram: &[u8]) -> Option<Packet> {
     Packet::decode(&open(cipher, &sealed)?).ok()
 }
 
-/// A voice the server sent, decoded (mono at `horizon_protocol::voice::RATE`).
+/// A voice the server sent, decoded (mono at `audio::VOICE_RATE`).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Heard {
     /// From the player `sender`, fading out at `distance`.

@@ -431,8 +431,6 @@ pub(super) struct Remote {
     pub quiet_commands: bool,
     /// The server announced it carries mod messages.
     pub mod_net: bool,
-    /// The server announced it relays voice chat.
-    pub voice: bool,
     /// The host and port the connection reached (after any SRV lookup).
     pub endpoint: Option<(String, u16)>,
     pub(super) builtin: Arc<Builtin>,
@@ -950,7 +948,6 @@ impl Game<'_> {
             brand: "unknown".into(),
             quiet_commands: false,
             mod_net: false,
-            voice: false,
             endpoint: None,
             builtin: Arc::new(builtin),
             status: lang
@@ -1813,11 +1810,6 @@ impl Game<'_> {
                 Event::ModNet => {
                     if let Some(remote) = &mut self.remote {
                         remote.mod_net = true;
-                    }
-                }
-                Event::Voice => {
-                    if let Some(remote) = &mut self.remote {
-                        remote.voice = true;
                     }
                 }
                 Event::Endpoint { host, port } => {
@@ -2924,10 +2916,6 @@ impl Game<'_> {
             // A native mod's server half to its client half.
             C::CustomPayload(p) if p.channel == horizon_protocol::mod_net::CHANNEL => {
                 self.remote_native_net(&p.data);
-            }
-            // A nearby player's voice.
-            C::CustomPayload(p) if p.channel == horizon_protocol::voice::CHANNEL => {
-                self.remote_voice(&p.data);
             }
             // Simple Voice Chat's answer (game/voice.rs).
             C::CustomPayload(p) if p.channel == horizon_client::voice_svc::SECRET => {

@@ -19,7 +19,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
-pub use voice::{Mic, Resampler};
+pub use voice::{FRAME as VOICE_FRAME, Mic, RATE as VOICE_RATE, Resampler, level as voice_level};
 
 /// An OpenAL source's state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1241,7 +1241,7 @@ impl Audio {
         self.sync_volumes();
         self.engine.tick(paused, ctx, &mut self.backend);
     }
-    /// Voice chat: a nearby player's voice (mono at `horizon_protocol::voice::RATE`), heard
+    /// Voice chat: a nearby player's voice (mono at `VOICE_RATE`), heard
     /// from `at` and fading out at `range` blocks.
     pub fn voice_push(&mut self, speaker: i32, at: [f64; 3], samples: &[f32], range: f32) {
         if let Ok(mut m) = self.backend.mixer.lock() {

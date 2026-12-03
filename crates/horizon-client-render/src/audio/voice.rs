@@ -1,9 +1,21 @@
-//! Voice chat's sound (Horizon only, `horizon_protocol::voice`): other
-//! players' voices mixed into the output at their place, and the
-//! microphone, read at `voice::RATE` in mono.
+//! Voice chat's sound (Simple Voice Chat servers, `horizon_client::voice_svc`):
+//! other players' voices mixed into the output at their place, and the
+//! microphone, read at [`RATE`] in mono.
 use super::{distance_gain, stereo_gains};
-use horizon_protocol::voice::RATE;
 use std::collections::{HashMap, VecDeque};
+
+/// Voice samples per second, both ways.
+pub const RATE: u32 = 16_000;
+/// Samples in a voice frame (20 ms).
+pub const FRAME: usize = 320;
+
+/// A frame's loudness (RMS), for voice activation.
+pub fn level(samples: &[f32]) -> f32 {
+    if samples.is_empty() {
+        return 0.0;
+    }
+    (samples.iter().map(|s| s * s).sum::<f32>() / samples.len() as f32).sqrt()
+}
 
 /// Samples a voice waits for before it starts (60 ms), so a late packet
 /// does not cut it at once.
@@ -259,7 +271,8 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use horizon_protocol::voice::RANGE;
+    /// A typical proximity range, in blocks.
+    const RANGE: f32 = 48.0;
 
     #[test]
     fn resampling_keeps_the_duration_and_a_low_tone() {
